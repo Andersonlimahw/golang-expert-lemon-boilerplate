@@ -1,0 +1,4 @@
+# Go build artifacts
+/payments
+*.test
+coverage.out
