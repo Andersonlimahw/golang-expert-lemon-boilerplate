@@ -1,0 +1,19 @@
+# Payments Platform (Go)
+
+> Original Go/Gin implementation of a modular payments platform, behaviorally aligned to the pinned Java reference.
+
+Read the current API contract and parity status before changing behavior. ADRs record cross-cutting decisions.
+
+## Project
+- [API implementation specification](spec/payments-platform-go.md): routes, security, domain behavior, infrastructure, and acceptance gates.
+- [Java-to-Go parity matrix](paridade-java-go.md): source evidence, target implementation, tests, and status for each API area.
+- [Architecture](architecture.md): module boundaries and request/event flows.
+- [Supported toolchain and broker versions](platform-versions.md): current version choices and official release evidence.
+- [ADR index](adr/README.md): accepted architecture decisions.
+- [API auth context rule](rules/api-auth-context.md): identity and roles come only from verified access tokens.
+- [Validation rule](rules/refactor-and-validation.md): local-only quality and release gates.
+
+## Evaluation
+
+- `bash scripts/validate-docs.sh` — front matter, `## Eval`, and local documentation links.
+- The specification PR is documentation-only. API, Compose, Kubernetes, Newman, and k6 gates remain unimplemented and are not claimed as passing.
