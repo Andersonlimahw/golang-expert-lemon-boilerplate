@@ -45,6 +45,9 @@ func TestModuleBoundaries(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
+			if path == root {
+				return nil // never skip the root itself; its name is ".."
+			}
 			name := entry.Name()
 			if strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata" {
 				return filepath.SkipDir
@@ -77,14 +80,18 @@ func TestModuleBoundaries(t *testing.T) {
 				}
 			}
 
-			// Rule 2: pure domain code imports only the standard library and
-			// its own module.
+			// Rule 2: pure domain code imports only the standard library,
+			// other pure-domain packages, and shared contracts under
+			// internal/shared. Adapters of the same module are rejected.
 			if domainPath(rel) {
 				if !strings.Contains(importPath, ".") && !strings.HasPrefix(importPath, modulePath) {
 					continue // standard library
 				}
-				if strings.HasPrefix(importPath, modulePath) {
-					continue // own module (Rule 1 already guards cross-module)
+				if strings.HasPrefix(importPath, modulePath+"/internal/shared/") {
+					continue // published shared contracts
+				}
+				if strings.HasPrefix(importPath, modulePath+"/") && domainPath(strings.TrimPrefix(importPath, modulePath+"/")) {
+					continue // another pure-domain package
 				}
 				t.Errorf("%s is pure domain code and must not import %s", rel, importPath)
 			}

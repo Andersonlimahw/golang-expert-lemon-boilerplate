@@ -35,7 +35,9 @@ func newRouter() *gin.Engine {
 func main() {
 	addr := os.Getenv("PAYMENTS_ADDR")
 	if addr == "" {
-		addr = ":8080"
+		// docs/spec/payments-platform-go.md: the API listens on 18080 locally
+		// so it can run alongside the Java reference stack.
+		addr = "127.0.0.1:18080"
 	}
 
 	server := &http.Server{
@@ -47,20 +49,26 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	serverErr := make(chan error, 1)
 	go func() {
 		slog.Info("payments listening", "addr", addr)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("listen failed", "err", err)
-			stop()
+			serverErr <- err
 		}
 	}()
 
-	<-ctx.Done()
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		slog.Error("graceful shutdown failed", "err", err)
+	select {
+	case err := <-serverErr:
+		// A failed bind must fail the process; exiting 0 here would mask
+		// crash loops under Docker/Kubernetes/systemd.
+		slog.Error("listen failed", "err", err)
 		os.Exit(1)
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			slog.Error("graceful shutdown failed", "err", err)
+			os.Exit(1)
+		}
 	}
 }
