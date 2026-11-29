@@ -72,6 +72,21 @@ services:
       RABBITMQ_URL: amqp://payments:${RABBITMQ_PASSWORD:-payments-local-only}@rabbitmq:5672/%2F
       FRAUD_SCREENING_BASE_URL: http://wiremock:8080
       STRIPE_BASE_URL: http://wiremock:8080
+      # Identity. Empty JWT keys select an ephemeral local key pair (refused
+      # when PAYMENTS_ENV is prod/production). Never commit real keys.
+      JWT_ISSUER: ${JWT_ISSUER:-https://api.payments.muse.com}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-payments-api}
+      JWT_KEY_ID: ${JWT_KEY_ID:-payments-jwt-key-v1}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:-}
+      JWT_PREVIOUS_KEY_ID: ${JWT_PREVIOUS_KEY_ID:-payments-jwt-key-v0}
+      JWT_PREVIOUS_PUBLIC_KEY: ${JWT_PREVIOUS_PUBLIC_KEY:-}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-PT15M}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:-P7D}
+      BCRYPT_COST: ${BCRYPT_COST:-10}
+      AUTH_IP_RATE_LIMIT_PER_MINUTE: ${AUTH_IP_RATE_LIMIT_PER_MINUTE:-20}
+      AUTH_ACCOUNT_RATE_LIMIT_PER_MINUTE: ${AUTH_ACCOUNT_RATE_LIMIT_PER_MINUTE:-15}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
     ports:
       - "127.0.0.1:${PAYMENTS_HOST_PORT:-18080}:18080"
     depends_on:
