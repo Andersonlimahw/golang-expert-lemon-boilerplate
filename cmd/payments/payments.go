@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	notificationpostgres "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/notifications/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/fraud"
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/ratelimit"
@@ -30,7 +31,9 @@ const defaultPaymentWriteRateLimit = 120
 
 type paymentsModule struct {
 	handlers        *paymentsweb.Handlers
+	historyHandlers *paymentsweb.HistoryHandlers
 	webhookHandlers *paymentsweb.WebhookHandlers
+	store           *eventstore.Store
 }
 
 // newPaymentsModule wires the payment domain/application use cases to the
@@ -41,11 +44,11 @@ func newPaymentsModule(
 	verifier sharedweb.TokenVerifier,
 	getenv func(string) string,
 ) (*paymentsModule, error) {
-	registry := eventstore.NewRegistry()
-	if err := paypg.RegisterEvents(registry); err != nil {
-		return nil, fmt.Errorf("payments: register event schemas: %w", err)
+	store, err := newEventStore()
+	if err != nil {
+		return nil, err
 	}
-	repository := paypg.NewRepository(pool, eventstore.New(registry))
+	repository := paypg.NewRepository(pool, store)
 	queries := paypg.NewQueries(pool)
 	idempotency := paypg.NewIdempotencyStore(pool, 0, 0)
 	transactor := postgres.NewTransactor(pool)
@@ -108,15 +111,31 @@ func newPaymentsModule(
 		application.NewConfirmPayment(lifecycle),
 		application.NewCancelPayment(lifecycle),
 	)
+	historyHandlers := paymentsweb.NewHistoryHandlers(verifier, application.NewGetPaymentHistory(queries))
 	processWebhook := application.NewProcessProviderWebhook(application.WebhookProcessDeps{
 		Payments: repository, Events: paypg.NewProviderEventStore(), Registry: webhookRegistry, Tx: transactor, Clock: clock,
 	})
-	return &paymentsModule{handlers: handlers, webhookHandlers: paymentsweb.NewWebhookHandlers(processWebhook)}, nil
+	return &paymentsModule{
+		handlers: handlers, historyHandlers: historyHandlers,
+		webhookHandlers: paymentsweb.NewWebhookHandlers(processWebhook), store: store,
+	}, nil
 }
 
 func (m *paymentsModule) Mount(router gin.IRouter) {
 	paymentsweb.RegisterRoutes(router, m.handlers)
+	m.historyHandlers.Mount(router)
 	paymentsweb.RegisterWebhookRoutes(router, m.webhookHandlers)
+}
+
+func newEventStore() (*eventstore.Store, error) {
+	registry := eventstore.NewRegistry()
+	if err := paypg.RegisterEvents(registry); err != nil {
+		return nil, fmt.Errorf("payments: register event schemas: %w", err)
+	}
+	if err := notificationpostgres.RegisterEvents(registry); err != nil {
+		return nil, err
+	}
+	return eventstore.New(registry), nil
 }
 
 const localStripeWebhookSecret = "whsec_local_dev"

@@ -57,7 +57,11 @@ func newPaymentsTestAPI(t *testing.T, requestedLimit ...string) (*api, *pgxpool.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &api{t: t, router: newRouter(pool, identity.Mount, payments.Mount), module: identity}, pool, providers, cfg
+	notifications, err := newNotificationsModule(pool, identity.Verifier, payments.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &api{t: t, router: newRouter(pool, identity.Mount, payments.Mount, notifications.Mount), module: identity}, pool, providers, cfg
 }
 
 func startPaymentsWireMock(t *testing.T) *paymentsWireMock {

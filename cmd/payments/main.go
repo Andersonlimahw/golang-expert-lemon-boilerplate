@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/config"
+	notificationpostgres "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/notifications/adapters/postgres"
+	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/maintenance"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/projection"
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 	"github.com/gin-gonic/gin"
 )
@@ -134,7 +138,32 @@ func rebuildProjection(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("projection name is required")
 	}
-	return errors.New("projection rebuild is not available until a projector is registered")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	database, err := postgres.OpenPool(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	guard, err := maintenance.AcquireRebuild(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
+	store, err := newEventStore()
+	if err != nil {
+		return err
+	}
+	var projector projection.Projector
+	switch strings.TrimSpace(name) {
+	case paypg.ProjectionHistory:
+		projector = paypg.HistoryProjector{}
+	case notificationpostgres.ProjectionName:
+		projector = notificationpostgres.Projector{}
+	default:
+		return fmt.Errorf("unknown projection %q; known projections: %s, %s", name, paypg.ProjectionHistory, notificationpostgres.ProjectionName)
+	}
+	return projection.Rebuild(ctx, database, store, projector, projection.DefaultBatchSize)
 }
 
 func serve(databaseURL string) error {
@@ -151,6 +180,15 @@ func serve(databaseURL string) error {
 		return err
 	}
 	defer database.Close()
+	guard, err := maintenance.AcquireServing(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := guard.Close(); err != nil {
+			slog.Warn("maintenance guard release failed", "error", err)
+		}
+	}()
 	identity, err := newIdentityModule(ctx, database, identityConfig)
 	if err != nil {
 		return err
@@ -160,6 +198,19 @@ func serve(databaseURL string) error {
 	if err != nil {
 		return err
 	}
+	notifications, err := newNotificationsModule(database, identity.Verifier, payments.store)
+	if err != nil {
+		return err
+	}
+	stopWorkers, err := startBackgroundWorkers(ctx, database, payments.store, notifications)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := stopWorkers(); err != nil {
+			slog.Warn("background worker shutdown incomplete", "error", err)
+		}
+	}()
 
 	addr := os.Getenv("PAYMENTS_ADDR")
 	if addr == "" {
@@ -170,7 +221,7 @@ func serve(databaseURL string) error {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(database, identity.Mount, payments.Mount),
+		Handler:           newRouter(database, identity.Mount, payments.Mount, notifications.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

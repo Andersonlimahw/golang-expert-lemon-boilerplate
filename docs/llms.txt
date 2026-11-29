@@ -16,4 +16,6 @@ Read the current API contract and parity status before changing behavior. ADRs r
 ## Evaluation
 
 - `bash scripts/validate-docs.sh` — front matter, `## Eval`, and local documentation links.
-- The specification PR is documentation-only. API, Compose, Kubernetes, Newman, and k6 gates remain unimplemented and are not claimed as passing.
+- `bash scripts/gate.sh` — shell syntax, gofmt, module verification, build, vet, race tests, and Compose render.
+- `bash scripts/ci-local.sh` — remaining strict gate is planned; do not claim it passed until the script exists and completes successfully.
+- Async projections and notifications are implemented; the parity matrix is the source of truth for pending cache, retention, LGPD, operations, E2E, and k6 work.

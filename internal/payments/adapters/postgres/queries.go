@@ -44,6 +44,56 @@ func (q *Queries) FindByID(ctx context.Context, id domain.PaymentID) (applicatio
 	return view, err
 }
 
+func (q *Queries) OwnerByPayment(ctx context.Context, id domain.PaymentID) (domain.UserID, error) {
+	var owner string
+	err := q.db.QueryRow(ctx, `SELECT user_id::text FROM payments WHERE id = $1::uuid`, string(id)).Scan(&owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.NewError(domain.ErrNotFound, "Payment not found: "+string(id))
+	}
+	if err != nil {
+		return "", fmt.Errorf("payments: read payment owner: %w", err)
+	}
+	return domain.UserID(owner), nil
+}
+
+func (q *Queries) ListHistory(ctx context.Context, id domain.PaymentID, offset, limit int) ([]application.PaymentHistoryEntry, int64, error) {
+	var total int64
+	if err := q.db.QueryRow(ctx, `SELECT COUNT(*) FROM payment_history WHERE payment_id = $1::uuid`, string(id)).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("payments: count history: %w", err)
+	}
+	items := make([]application.PaymentHistoryEntry, 0)
+	if offset >= int(total) {
+		return items, total, nil
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT stream_version, event_type, occurred_at, status_after, actor_id, reason
+		FROM payment_history
+		WHERE payment_id = $1::uuid
+		ORDER BY stream_version ASC
+		LIMIT $2 OFFSET $3`, string(id), limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("payments: list history: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item application.PaymentHistoryEntry
+		var status string
+		var actor, reason *string
+		if err := rows.Scan(&item.StreamVersion, &item.EventType, &item.OccurredAt, &status, &actor, &reason); err != nil {
+			return nil, 0, fmt.Errorf("payments: scan history: %w", err)
+		}
+		item.Status = domain.Status(status)
+		item.Actor = actor
+		item.Reason = reason
+		item.OccurredAt = item.OccurredAt.UTC()
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("payments: read history rows: %w", err)
+	}
+	return items, total, nil
+}
+
 // ListByOwner pages the owner's payments.
 func (q *Queries) ListByOwner(ctx context.Context, owner domain.UserID, page application.PageRequest) ([]application.PaymentView, int64, error) {
 	return q.list(ctx, "user_id = $1::uuid", string(owner), page)
