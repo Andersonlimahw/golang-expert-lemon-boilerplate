@@ -123,6 +123,19 @@ func TestStripeWebhookSettlementDeduplicationAndIgnoredOutcomesIntegration(t *te
 	if heldEvent.code != http.StatusOK || heldEvent.body["outcome"] != string(application.WebhookIgnored) {
 		t.Fatalf("held payment callback = %d %v, want 200 IGNORED", heldEvent.code, heldEvent.body)
 	}
+
+	cancelledPaymentID, cancelledReference, _ := paymentWithStripeIntent(t, a, pool)
+	cancelledEvent := post("evt_payment_failed", "payment_intent.payment_failed", cancelledReference, cancelledPaymentID)
+	if cancelledEvent.code != http.StatusOK || cancelledEvent.body["outcome"] != string(application.WebhookCancelled) {
+		t.Fatalf("failure settlement = %d %v, want 200 CANCELLED", cancelledEvent.code, cancelledEvent.body)
+	}
+	var cancelledStatus string
+	if err := pool.QueryRow(context.Background(), "SELECT status FROM payments WHERE id=$1::uuid", cancelledPaymentID).Scan(&cancelledStatus); err != nil {
+		t.Fatal(err)
+	}
+	if cancelledStatus != "CANCELLED" {
+		t.Fatalf("payment status after failure = %s, want CANCELLED", cancelledStatus)
+	}
 }
 
 type resolveFailureEventStore struct {
