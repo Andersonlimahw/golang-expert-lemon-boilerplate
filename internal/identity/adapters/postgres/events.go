@@ -29,6 +29,11 @@ func appendEvents(ctx context.Context, tx pgx.Tx, streamType, streamID string, e
 	if len(events) == 0 {
 		return nil
 	}
+	// Projection fences require assigning the transaction id before this
+	// writer can reserve a global event-store position.
+	if _, err := tx.Exec(ctx, `SELECT pg_current_xact_id()`); err != nil {
+		return fmt.Errorf("postgres: assign transaction id: %w", err)
+	}
 	var current int64
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(stream_version), 0)
 		FROM event_store WHERE stream_type = $1 AND stream_id = $2::uuid`,

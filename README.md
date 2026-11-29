@@ -6,7 +6,7 @@ The read-only behavioral reference is [`Andersonlimahw/java-clean-arch-sample`](
 
 ## Current status
 
-The API contract, architecture boundary, parity matrix, and documentation validator are specified. API implementation and runtime validation are pending review and merge of the specification PR.
+The API now includes identity, payments, signed provider webhooks, asynchronous payment history, and notifications. The current implementation is being completed in feature slices; consult the [parity matrix](docs/paridade-java-go.md) for verified behavior and remaining work. GitHub Actions are disabled; required quality checks run locally.
 
 ## Documentation
 
@@ -19,4 +19,4 @@ The API contract, architecture boundary, parity matrix, and documentation valida
 
 ## Local development
 
-The application will listen on `127.0.0.1:18080` so it can run alongside the Java reference stack, which owns the default local ports. Setup and validation commands will be added with the first executable slice.
+The application listens on `127.0.0.1:18080` so it can run alongside the Java reference stack. Run `go run ./cmd/payments serve` with `DATABASE_URL`; local mode can generate ephemeral identity keys, while production requires configured keys. `go run ./cmd/payments migrate` applies embedded migrations; `go run ./cmd/payments rebuild-projection payment-history` or `notifications` rebuilds one async read model while holding an exclusive maintenance lock. See [messaging and projections](docs/messaging.md) for RabbitMQ and worker behavior.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
@@ -18,11 +19,13 @@ import (
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/testsupport"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/eventstore"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/projection"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/testinfra"
 )
 
 type fixture struct {
 	pool        *pgxpool.Pool
+	store       *eventstore.Store
 	repo        *paypg.Repository
 	queries     *paypg.Queries
 	idempotency *paypg.IdempotencyStore
@@ -36,12 +39,81 @@ func setup(t *testing.T) fixture {
 	if err := paypg.RegisterEvents(registry); err != nil {
 		t.Fatal(err)
 	}
+	store := eventstore.New(registry)
 	return fixture{
+		store:       store,
 		pool:        pool,
-		repo:        paypg.NewRepository(pool, eventstore.New(registry)),
+		repo:        paypg.NewRepository(pool, store),
 		queries:     paypg.NewQueries(pool),
 		idempotency: paypg.NewIdempotencyStore(pool, 0, 0),
 		tx:          postgres.NewTransactor(pool),
+	}
+}
+
+func TestHistoryProjectorBuildsAndRebuildsPaymentHistoryIntegration(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	id := domain.PaymentID(uuid.NewString())
+	owner := domain.UserID(uuid.NewString())
+	payment, err := domain.Initiate(id, owner, mustMoney(t, "25.00", "BRL"), "history projection", at())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCtx := eventstore.ContextWithMetadata(ctx, eventstore.Metadata{ActorID: string(owner)})
+	if err := f.repo.Save(ownerCtx, payment); err != nil {
+		t.Fatal(err)
+	}
+	payment.MarkCommitted()
+	if err := payment.Complete(at().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.Save(ownerCtx, payment); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := projection.NewRunner(f.pool, f.store, []projection.Projector{paypg.HistoryProjector{}}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := runner.Poll(ctx, paypg.ProjectionHistory); err != nil || count != 2 {
+		t.Fatalf("project payment history = %d, %v; want 2", count, err)
+	}
+	items, total, err := f.queries.ListHistory(ctx, id, 0, 10)
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("payment history = %d entries, total %d, %v; want 2", len(items), total, err)
+	}
+	if items[0].Status != domain.StatusPending || items[0].EventType != domain.EventPaymentInitiated || items[0].Actor == nil || *items[0].Actor != string(owner) {
+		t.Fatalf("initiated history entry = %+v", items[0])
+	}
+	if items[1].Status != domain.StatusCompleted || items[1].EventType != domain.EventPaymentCompleted || items[1].Actor == nil || *items[1].Actor != string(owner) {
+		t.Fatalf("completed history entry = %+v", items[1])
+	}
+	if err := projection.Rebuild(ctx, f.pool, f.store, paypg.HistoryProjector{}, 1); err != nil {
+		t.Fatalf("rebuild payment history: %v", err)
+	}
+	items, total, err = f.queries.ListHistory(ctx, id, 0, 10)
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("payment history after rebuild = %d entries, total %d, %v", len(items), total, err)
+	}
+
+	otherStreamID := uuid.New()
+	payload, err := json.Marshal(domain.PaymentInitiated{PaymentID: id, UserID: owner, Amount: "1.00", Currency: "BRL", At: at()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mismatched []eventstore.RecordedEvent
+	if err := postgres.WithTx(ctx, f.pool, func(tx pgx.Tx) error {
+		var err error
+		mismatched, err = f.store.Append(ctx, tx, paypg.StreamType, otherStreamID, 0, []eventstore.NewEvent{{
+			EventType: domain.EventPaymentInitiated, Payload: payload,
+		}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := postgres.WithTx(ctx, f.pool, func(tx pgx.Tx) error {
+		return paypg.HistoryProjector{}.Apply(ctx, tx, mismatched[0])
+	}); err == nil {
+		t.Fatal("history projector accepted an event whose payment id differs from its stream")
 	}
 }
 

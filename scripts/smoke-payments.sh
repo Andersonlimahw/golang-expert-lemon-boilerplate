@@ -95,6 +95,30 @@ confirm_code="$(post "/api/v1/payments/${payment_id}/confirm" '')"
 check "payment confirm" 200 "$confirm_code"
 check "confirmed status" COMPLETED "$(field status)"
 
+# History and notifications are asynchronous read models. Poll the real Compose
+# stack rather than assuming the workers have caught up when the command returns.
+history_code=""
+history_has_completed=false
+for _ in $(seq 1 20); do
+  history_code="$(get "/api/v1/payments/${payment_id}/history")"
+  history_has_completed="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); print(str(any(item.get("status")=="COMPLETED" for item in data.get("items", []))).lower())' "$body")"
+  if [ "$history_code" = 200 ] && [ "$history_has_completed" = true ]; then break; fi
+  sleep 1
+done
+check "async payment history" 200 "$history_code"
+check "history contains completed event" true "$history_has_completed"
+
+notifications_code=""
+has_completed_notification=false
+for _ in $(seq 1 20); do
+  notifications_code="$(get '/api/v1/notifications')"
+  has_completed_notification="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); print(str(any(item.get("paymentId")==sys.argv[2] and item.get("type")=="PAYMENT_COMPLETED" for item in data)).lower())' "$body" "$payment_id")"
+  if [ "$notifications_code" = 200 ] && [ "$has_completed_notification" = true ]; then break; fi
+  sleep 1
+done
+check "async notifications" 200 "$notifications_code"
+check "notification consumer delivered completed event" true "$has_completed_notification"
+
 cancel_key="payments-smoke-cancel-$(date +%s)-$RANDOM"
 cancel_create="$(post /api/v1/payments '{"amount":7.00,"currency":"USD"}' "$cancel_key")"
 check "cancel seed" 201 "$cancel_create"
