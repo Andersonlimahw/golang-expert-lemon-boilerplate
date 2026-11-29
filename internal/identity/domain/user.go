@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode/utf16"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/apperr"
 )
@@ -103,9 +103,24 @@ func NormalizeEmail(email string) (string, error) {
 	return normalized, nil
 }
 
-// ValidateDisplayName enforces the 2–120 character contract.
+// utf16Length counts UTF-16 code units, matching Bean Validation's @Size on a
+// Java String (a supplementary-plane rune counts as two).
+func utf16Length(value string) int {
+	units := 0
+	for _, r := range value {
+		units += utf16.RuneLen(r)
+	}
+	return units
+}
+
+// ValidateDisplayName enforces the reference's @NotBlank + @Size(2, 120) on
+// the raw value.
 func ValidateDisplayName(displayName string) error {
-	length := utf8.RuneCountInString(strings.TrimSpace(displayName))
+	if strings.TrimSpace(displayName) == "" {
+		return apperr.FieldValidation("Invalid request parameters.",
+			map[string][]string{"displayName": {"Display name is required"}})
+	}
+	length := utf16Length(displayName)
 	if length < 2 || length > 120 {
 		return apperr.FieldValidation("Invalid request parameters.",
 			map[string][]string{"displayName": {"Display name must be between 2 and 120 characters"}})
@@ -113,9 +128,13 @@ func ValidateDisplayName(displayName string) error {
 	return nil
 }
 
-// ValidatePassword enforces the 8–100 character contract.
+// ValidatePassword enforces the reference's @NotBlank + @Size(8, 100).
 func ValidatePassword(password string) error {
-	length := utf8.RuneCountInString(password)
+	if strings.TrimSpace(password) == "" {
+		return apperr.FieldValidation("Invalid request parameters.",
+			map[string][]string{"password": {"Password is required"}})
+	}
+	length := utf16Length(password)
 	if length < 8 || length > 100 {
 		return apperr.FieldValidation("Invalid request parameters.",
 			map[string][]string{"password": {"Password must be between 8 and 100 characters"}})
