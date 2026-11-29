@@ -30,7 +30,7 @@ func TestCreateScreeningOutcomes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.screening.Set(tc.decision, tc.err)
-			result, err := h.create.Execute(context.Background(), alice, cmd(" key-1 ", "10", " brl ", "Coffee"))
+			result, err := h.create.Execute(context.Background(), alice, cmd(" key-1 ", "10", "brl", "Coffee"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -344,7 +344,7 @@ func TestConcurrentIdenticalRequestsHaveOneCreator(t *testing.T) {
 
 func TestFingerprintIsCanonical(t *testing.T) {
 	a, _ := domain.NewMoney("10", "brl")
-	b, _ := domain.NewMoney("10.00", " BRL")
+	b, _ := domain.NewMoney("10.00", "bRl")
 	c, _ := domain.NewMoney("10.01", "BRL")
 	op := application.CreatePaymentOperation
 	base := application.Fingerprint(alice.UserID, op, a, "x")

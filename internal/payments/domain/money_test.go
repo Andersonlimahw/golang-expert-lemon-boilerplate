@@ -17,14 +17,15 @@ func TestParseAmount(t *testing.T) {
 		{name: "scale two kept", raw: "10.50", want: "10.50"},
 		{name: "scale one padded", raw: "10.5", want: "10.50"},
 		{name: "minimum", raw: "0.01", want: "0.01"},
-		{name: "half up at minimum", raw: "0.005", want: "0.01"},
+		{name: "below minimum before rounding", raw: "0.005", wantMsg: "Amount must be at least 0.01"},
+		{name: "half up from minimum", raw: "0.015", want: "0.02"},
 		{name: "below minimum after rounding", raw: "0.004", wantMsg: "Amount must be at least 0.01"},
 		{name: "half up rounds away", raw: "12.345", want: "12.35"},
 		{name: "half down truncates", raw: "12.344", want: "12.34"},
 		{name: "float trap 2.675", raw: "2.675", want: "2.68"},
 		{name: "float trap 1.005", raw: "1.005", want: "1.01"},
 		{name: "carry into integer", raw: "9.995", want: "10.00"},
-		{name: "long fraction rounds on third digit", raw: "0.00500000000000000000000000000001", want: "0.01"},
+		{name: "long fraction rounds on third digit", raw: "1.00500000000000000000000000000001", want: "1.01"},
 		{name: "long fraction below half", raw: "0.00499999999999999999999999999999", wantMsg: "Amount must be at least 0.01"},
 		{name: "exponent", raw: "1e2", want: "100.00"},
 		{name: "upper exponent with sign", raw: "1.5E+1", want: "15.00"},
@@ -106,15 +107,15 @@ func TestParseCurrency(t *testing.T) {
 		{raw: "BRL", want: "BRL"},
 		{raw: "brl", want: "BRL"},
 		{raw: "uSd", want: "USD"},
-		{raw: "  eur\t", want: "EUR"},
+		{raw: "  eur\t", wantMsg: "Currency must be a 3-letter ISO code"},
 		{raw: "", wantMsg: "Currency is required"},
 		{raw: "   ", wantMsg: "Currency is required"},
 		{raw: "US", wantMsg: "Currency must be a 3-letter ISO code"},
 		{raw: "USDT", wantMsg: "Currency must be a 3-letter ISO code"},
-		{raw: "U1D", wantMsg: "Currency must be a 3-letter ISO code"},
-		{raw: "U D", wantMsg: "Currency must be a 3-letter ISO code"},
-		{raw: "ÄBC", wantMsg: "Currency must be a 3-letter ISO code"},
-		{raw: "ßab", wantMsg: "Currency must be a 3-letter ISO code"},
+		{raw: "U1D", wantMsg: "Invalid ISO 4217 currency code"},
+		{raw: "U D", wantMsg: "Invalid ISO 4217 currency code"},
+		{raw: "ÄBC", wantMsg: "Invalid ISO 4217 currency code"},
+		{raw: "ßab", wantMsg: "Invalid ISO 4217 currency code"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.raw, func(t *testing.T) {
@@ -133,7 +134,7 @@ func TestParseCurrency(t *testing.T) {
 }
 
 func TestNewMoney(t *testing.T) {
-	money, err := NewMoney("10", " brl ")
+	money, err := NewMoney("10", "brl")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +161,8 @@ func TestValidateDescription(t *testing.T) {
 		{name: "absent", value: ""},
 		{name: "ascii at limit", value: strings.Repeat("a", 255)},
 		{name: "multibyte at limit counts characters", value: strings.Repeat("é", 255)},
+		{name: "supplementary rune counts two utf16 units", value: strings.Repeat("😀", 128), wantErr: true},
+		{name: "supplementary runes at utf16 limit", value: strings.Repeat("😀", 127) + "a"},
 		{name: "ascii over limit", value: strings.Repeat("a", 256), wantErr: true},
 		{name: "multibyte over limit", value: strings.Repeat("界", 256), wantErr: true},
 		{name: "invalid utf8", value: "bad\xff", wantErr: true},

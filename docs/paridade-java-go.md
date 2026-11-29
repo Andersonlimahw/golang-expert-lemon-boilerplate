@@ -29,9 +29,9 @@ Known source behavior that older specs may omit: `UserResponse` contains `roles`
 
 Go decisions in `internal/payments` that differ from the pinned Java behavior; revisit when the HTTP slice lands.
 
-- Amount: exact `math/big` parsing (no float) of JSON decimal literals, HALF_UP to scale 2, stored as `uint64` minor units bounded by `NUMERIC(19, 2)`. The 0.01 minimum is checked after rounding, so `0.005` becomes `0.01`; Java's `@DecimalMin("0.01")` rejects raw values below 0.01 (for example `0.005`, `0.009`) with 400.
-- Currency: trimmed, then exactly three ASCII letters, upper-cased. Java also requires a real ISO 4217 code (`ZZZ` is 400) and applies `@Size(3)` before trimming (`" BRL"` is 400). An ISO allow-list is pending a decision.
-- Description: empty is treated as absent (JSON `null`); length counts Unicode characters, Java counts UTF-16 units.
+- Amount (parity): exact `math/big` parsing (no float) of JSON decimal literals, stored as `uint64` minor units bounded by `NUMERIC(19, 2)`. Like Java's `@DecimalMin("0.01")`, the raw value must be at least 0.01 before canonicalization (`0.005` is a validation error); then HALF_UP to scale 2 as in `Money`.
+- Currency (parity): the raw value must be exactly three characters before trimming (Java `@Size(3)`: `" BRL"` is a validation error), then trimmed, upper-cased, and checked against the active ISO 4217 list (`internal/payments/domain/iso4217.go`; Java `Currency.getInstance`, `ZZZ` is rejected). Go accepts only active codes; historic codes that some JDK builds still carry are rejected.
+- Description: empty is treated as absent (JSON `null`); length counts UTF-16 code units like Java's `@Size` (parity).
 - Payment id: drawn from the `IDGenerator` port once per lease; Java derives a name-based UUID from user, key and lease time. Both keep one id per lease for the fraud/PSP idempotency key.
 - Validation runs before the idempotency claim; Java claims, fails in `Money`, then releases. The observable result is the same: no stored key.
 - A `FraudScreening` port error is treated as unavailable (hold for review); Java's adapter maps failures to `UNDER_REVIEW` itself.

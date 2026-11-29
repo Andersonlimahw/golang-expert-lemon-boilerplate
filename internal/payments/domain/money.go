@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -43,7 +44,9 @@ func ParseAmount(raw string) (Amount, error) {
 	if !ok {
 		return Amount{}, validationError("Amount must be a decimal number")
 	}
-	if value.Sign() <= 0 {
+	// The reference validates the raw request value (@DecimalMin("0.01"))
+	// before canonicalizing, so 0.005 is rejected rather than rounded up.
+	if value.Cmp(minimumAmount) < 0 {
 		return Amount{}, validationError("Amount must be at least 0.01")
 	}
 	// HALF_UP for a positive value: floor(x*100) plus one when the discarded
@@ -74,26 +77,27 @@ func (a Amount) String() string {
 	return fmt.Sprintf("%d.%02d", a.minorUnits/100, a.minorUnits%100)
 }
 
-// Currency is a trimmed, upper-case, three-letter currency code.
+var minimumAmount = big.NewRat(1, 100)
+
+// Currency is a trimmed, upper-case ISO 4217 currency code.
 type Currency string
 
-// ParseCurrency trims and upper-cases raw and requires exactly three ASCII
-// letters.
+// ParseCurrency mirrors the reference's two validation layers: the raw value
+// must be exactly three characters (checked before trimming, like the request
+// DTO's @Size), and the trimmed, upper-cased code must be a known ISO 4217
+// code (like java.util.Currency.getInstance in the domain).
 func ParseCurrency(raw string) (Currency, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
+	if strings.TrimSpace(raw) == "" {
 		return "", validationError("Currency is required")
 	}
-	if len(text) != 3 {
+	if utf8.RuneCountInString(raw) != 3 {
 		return "", validationError("Currency must be a 3-letter ISO code")
 	}
-	for i := 0; i < len(text); i++ {
-		c := text[i]
-		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
-			return "", validationError("Currency must be a 3-letter ISO code")
-		}
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if _, ok := iso4217Codes[code]; !ok {
+		return "", validationError("Invalid ISO 4217 currency code")
 	}
-	return Currency(strings.ToUpper(text)), nil
+	return Currency(code), nil
 }
 
 // String returns the code.
@@ -131,12 +135,18 @@ func (m Money) IsZero() bool { return m.amount.IsZero() || m.currency == "" }
 func (m Money) String() string { return m.amount.String() + " " + string(m.currency) }
 
 // ValidateDescription checks the optional description: valid UTF-8 and at most
-// 255 characters. It is not trimmed; an empty description means "absent".
+// 255 characters counted as UTF-16 code units, like the reference's @Size on a
+// Java String (a supplementary-plane rune counts as two). It is not trimmed; an
+// empty description means "absent".
 func ValidateDescription(description string) error {
 	if !utf8.ValidString(description) {
 		return validationError("Description must be valid UTF-8")
 	}
-	if utf8.RuneCountInString(description) > MaxDescriptionLength {
+	units := 0
+	for _, r := range description {
+		units += utf16.RuneLen(r)
+	}
+	if units > MaxDescriptionLength {
 		return validationError(fmt.Sprintf("Description must not exceed %d characters", MaxDescriptionLength))
 	}
 	return nil
