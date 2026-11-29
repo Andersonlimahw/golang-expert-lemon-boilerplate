@@ -1,7 +1,7 @@
 ---
 title: Java-to-Go API parity matrix
 status: implementation-pending
-updated: 2026-11-23
+updated: 2026-11-29
 related: [spec/payments-platform-go.md, architecture.md]
 ---
 
@@ -20,7 +20,8 @@ Pinned source: `Andersonlimahw/java-clean-arch-sample@6f4eb1232cc5d32b3a41dad215
 | `POST /api/v1/webhooks/payments/{provider}` | `payments/web/PaymentWebhookController.java`, `PspWebhookIT.java`, `StripeWebhookSignatureTest.java`, ADR 0019 | raw-body HMAC/timestamp, multiple signatures, dedupe+settlement same transaction, duplicate/ignored outcomes, 400/404 | pending |
 | `GET /api/v1/notifications` | `notifications/web/NotificationController.java`, `MessagingNotificationsIT.java`, `ListNotificationsQueryHandlerTest.java` | authenticated user scope, async consumer inbox dedupe, projection only visible after commit | pending |
 | `application/problem+json`, auth context, `/actuator/*`, docs/metrics/OpenAPI | `shared/web/GlobalExceptionHandler.java`, `shared/security/SecurityConfig.java`, `ProdSecuritySurfaceIT.java`, `AuthClientAddressIT.java`, `docs/rules/api-auth-context.md` | stable RFC problem fields/statuses, caller identity absent from request schema, proxy trust, health/info public, metrics/docs protected or disabled in prod | pending |
-| Event store, outbox, async projections, cache, retention | `EventStoreIT.java`, `AsyncProjectionIT.java`, `ProjectionRebuildIT.java`, `MessagingNotificationsIT.java`, `PaymentCacheIT.java`, `OperationalRetentionIT.java` | expected-version append-only streams, positional rebuild fence, ack/return semantics, at-least-once dedupe, post-commit cache invalidation, bounded cleanup | pending |
+| Event store, outbox, async projections, cache, retention | `EventStoreIT.java`, `AsyncProjectionIT.java`, `ProjectionRebuildIT.java`, `MessagingNotificationsIT.java`, `PaymentCacheIT.java`, `OperationalRetentionIT.java` | expected-version append-only streams, positional rebuild fence, ack/return semantics, at-least-once dedupe, post-commit cache invalidation, bounded cleanup | partial: schema only (append-only `event_store` trigger, unique stream version, outbox/inbox/idempotency/checkpoint tables) proven by `internal/shared/postgres/migrate_integration_test.go`; behavior pending |
+| Runtime foundation: CLI, migrations, readiness, Compose | `PaymentsApplication`, Flyway migrations, `application.yml` health groups, `compose.yaml` | `serve`/`migrate`/`rebuild-projection` modes and `APP_MIGRATION_ONLY`; idempotent embedded migrations; readiness checks PostgreSQL and returns 503 without leaking details; liveness independent of DB; isolated Compose project on API port 18080 | done: `cmd/payments/main_test.go`, `migrate_integration_test.go`, `scripts/smoke-foundation.sh` |
 
 Known source behavior that older specs may omit: `UserResponse` contains `roles`; `ADMIN` payment listing is still owner-scoped; another user's payment is hidden as 404; history uses an asynchronous projection; idempotency replay preserves the originally stored creation response even after review.
 

@@ -4,25 +4,43 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
 	"github.com/gin-gonic/gin"
 )
 
+type runMode string
+
+const (
+	modeServe    runMode = "serve"
+	modeMigrate  runMode = "migrate"
+	modeRebuild  runMode = "rebuild-projection"
+	shutdownTime         = 10 * time.Second
+)
+
+type databasePinger interface {
+	Ping(context.Context) error
+}
+
 // newRouter wires the public operational surface. Business modules are
 // attached here as they are implemented; nothing else may own routing.
-func newRouter() *gin.Engine {
+func newRouter(database databasePinger) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
 
 	operational := router.Group("/actuator")
-	operational.GET("/health", func(c *gin.Context) {
+	operational.GET("/health", readinessHandler(database))
+	operational.GET("/health/readiness", readinessHandler(database))
+	operational.GET("/health/liveness", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "UP"})
 	})
 	operational.GET("/info", func(c *gin.Context) {
@@ -32,7 +50,91 @@ func newRouter() *gin.Engine {
 	return router
 }
 
+func readinessHandler(database databasePinger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if database == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "DOWN"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := database.Ping(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "DOWN"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "UP"})
+	}
+}
+
+func resolveMode(args []string, getenv func(string) string) (runMode, string, error) {
+	if len(args) > 0 {
+		switch {
+		case len(args) == 1 && (args[0] == string(modeServe) || args[0] == string(modeMigrate)):
+			return runMode(args[0]), "", nil
+		case len(args) == 2 && args[0] == string(modeRebuild) && strings.TrimSpace(args[1]) != "":
+			return modeRebuild, strings.TrimSpace(args[1]), nil
+		default:
+			return "", "", errors.New("usage: payments [serve|migrate|rebuild-projection <name>]")
+		}
+	}
+
+	migrationOnly := strings.TrimSpace(getenv("APP_MIGRATION_ONLY"))
+	rebuildProjection := strings.TrimSpace(getenv("APP_PROJECTION_REBUILD"))
+	if migrationOnly != "" && !strings.EqualFold(migrationOnly, "true") && !strings.EqualFold(migrationOnly, "false") {
+		return "", "", errors.New("APP_MIGRATION_ONLY must be true or false")
+	}
+	if strings.EqualFold(migrationOnly, "true") && rebuildProjection != "" {
+		return "", "", errors.New("APP_MIGRATION_ONLY and APP_PROJECTION_REBUILD are mutually exclusive")
+	}
+	if strings.EqualFold(migrationOnly, "true") {
+		return modeMigrate, "", nil
+	}
+	if rebuildProjection != "" {
+		return modeRebuild, rebuildProjection, nil
+	}
+	return modeServe, "", nil
+}
+
 func main() {
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("payments stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	mode, projection, err := resolveMode(args, os.Getenv)
+	if err != nil {
+		return err
+	}
+	databaseURL := os.Getenv("DATABASE_URL")
+	if mode == modeMigrate {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		return postgres.Migrate(ctx, databaseURL)
+	}
+	if mode == modeRebuild {
+		return rebuildProjection(projection)
+	}
+	return serve(databaseURL)
+}
+
+func rebuildProjection(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("projection name is required")
+	}
+	return errors.New("projection rebuild is not available until a projector is registered")
+}
+
+func serve(databaseURL string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	database, err := postgres.OpenPool(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+
 	addr := os.Getenv("PAYMENTS_ADDR")
 	if addr == "" {
 		// docs/spec/payments-platform-go.md: the API listens on 18080 locally
@@ -42,12 +144,9 @@ func main() {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(),
+		Handler:           newRouter(database),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	serverErr := make(chan error, 1)
 	go func() {
@@ -60,15 +159,15 @@ func main() {
 	select {
 	case err := <-serverErr:
 		// A failed bind must fail the process; exiting 0 here would mask
-		// crash loops under Docker/Kubernetes/systemd.
-		slog.Error("listen failed", "err", err)
-		os.Exit(1)
+		// crash loops under Docker/Kubernetes/systemd. Listener errors carry
+		// only the address and syscall, never configuration secrets.
+		return fmt.Errorf("HTTP listener failed: %w", err)
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTime)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
-			slog.Error("graceful shutdown failed", "err", err)
-			os.Exit(1)
+			return errors.New("graceful shutdown failed")
 		}
 	}
+	return nil
 }

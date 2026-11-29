@@ -1,0 +1,80 @@
+# Base local stack for the Go implementation. The project name, volumes and
+# the only published port (API on 18080) are isolated from the Java reference
+# stack, which owns 5432/6379/5672/8080 on this host. No fixed container_name.
+# Debug ports for databases/brokers live in compose.debug.yaml.
+name: golang-payments
+
+services:
+  postgres:
+    image: postgres:16.16-alpine
+    environment:
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-payments-local-only}
+      POSTGRES_DB: payments
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4.7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13.7-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: payments
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-payments-local-only}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: golang-payments-api:local
+    command: ["migrate"]
+    environment:
+      DATABASE_URL: postgres://payments:${POSTGRES_PASSWORD:-payments-local-only}@postgres:5432/payments?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: golang-payments-api:local
+    command: ["serve"]
+    environment:
+      PAYMENTS_ENV: local
+      PAYMENTS_ADDR: 0.0.0.0:18080
+      DATABASE_URL: postgres://payments:${POSTGRES_PASSWORD:-payments-local-only}@postgres:5432/payments?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://payments:${RABBITMQ_PASSWORD:-payments-local-only}@rabbitmq:5672/%2F
+    ports:
+      - "127.0.0.1:${PAYMENTS_HOST_PORT:-18080}:18080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18080/actuator/health/readiness >/dev/null"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 15s
+
+volumes:
+  pgdata:

@@ -1,0 +1,18 @@
+DROP TABLE IF EXISTS lgpd_tombstones;
+DROP TABLE IF EXISTS payment_provider_events;
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS payment_history;
+DROP TABLE IF EXISTS payments;
+DROP TABLE IF EXISTS user_crypto_keys;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS refresh_token_families;
+DROP TABLE IF EXISTS user_credentials;
+DROP TABLE IF EXISTS users;
+DROP TRIGGER IF EXISTS event_store_immutable ON event_store;
+DROP FUNCTION IF EXISTS reject_event_store_mutation();
+DROP TABLE IF EXISTS projection_checkpoints;
+DROP TABLE IF EXISTS snapshots;
+DROP TABLE IF EXISTS event_store;
+DROP TABLE IF EXISTS idempotency_keys;
+DROP TABLE IF EXISTS processed_events;
+DROP TABLE IF EXISTS outbox_events;
