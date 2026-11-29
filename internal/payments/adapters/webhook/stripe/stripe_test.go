@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -44,11 +43,7 @@ func newVerifier(t *testing.T) *Verifier {
 }
 
 func request(body, signature string) webhook.Request {
-	header := http.Header{}
-	if signature != "" {
-		header.Set("stripe-signature", signature) // canonicalized, looked up case-insensitively
-	}
-	return webhook.Request{RawBody: []byte(body), Header: header}
+	return webhook.Request{RawBody: []byte(body), Signature: signature}
 }
 
 func TestVerifySignature(t *testing.T) {

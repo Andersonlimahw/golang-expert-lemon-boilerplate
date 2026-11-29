@@ -11,6 +11,8 @@ import (
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/ratelimit"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/stripe"
+	webhookadapter "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/webhook"
+	stripewebhook "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/webhook/stripe"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/application"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/domain"
 	paymentsweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/web"
@@ -26,7 +28,10 @@ import (
 
 const defaultPaymentWriteRateLimit = 120
 
-type paymentsModule struct{ handlers *paymentsweb.Handlers }
+type paymentsModule struct {
+	handlers        *paymentsweb.Handlers
+	webhookHandlers *paymentsweb.WebhookHandlers
+}
 
 // newPaymentsModule wires the payment domain/application use cases to the
 // shared PostgreSQL and Redis clients and local/production provider settings.
@@ -70,6 +75,18 @@ func newPaymentsModule(
 	if err != nil {
 		return nil, err
 	}
+	webhookSecret, err := stripeWebhookSecret(getenv)
+	if err != nil {
+		return nil, err
+	}
+	webhookVerifier, err := stripewebhook.NewVerifier(webhookSecret)
+	if err != nil {
+		return nil, err
+	}
+	webhookRegistry, err := webhookadapter.NewRegistry(webhookVerifier)
+	if err != nil {
+		return nil, err
+	}
 	limit, err := paymentWriteRateLimit(getenv)
 	if err != nil {
 		return nil, err
@@ -91,10 +108,34 @@ func newPaymentsModule(
 		application.NewConfirmPayment(lifecycle),
 		application.NewCancelPayment(lifecycle),
 	)
-	return &paymentsModule{handlers: handlers}, nil
+	processWebhook := application.NewProcessProviderWebhook(application.WebhookProcessDeps{
+		Payments: repository, Events: paypg.NewProviderEventStore(), Registry: webhookRegistry, Tx: transactor, Clock: clock,
+	})
+	return &paymentsModule{handlers: handlers, webhookHandlers: paymentsweb.NewWebhookHandlers(processWebhook)}, nil
 }
 
-func (m *paymentsModule) Mount(router gin.IRouter) { paymentsweb.RegisterRoutes(router, m.handlers) }
+func (m *paymentsModule) Mount(router gin.IRouter) {
+	paymentsweb.RegisterRoutes(router, m.handlers)
+	paymentsweb.RegisterWebhookRoutes(router, m.webhookHandlers)
+}
+
+const localStripeWebhookSecret = "whsec_local_dev"
+
+func stripeWebhookSecret(getenv func(string) string) (string, error) {
+	secret := strings.TrimSpace(getenv("STRIPE_WEBHOOK_SECRET"))
+	env := strings.TrimSpace(getenv("PAYMENTS_ENV"))
+	production := strings.EqualFold(env, "prod") || strings.EqualFold(env, "production")
+	if secret == "" {
+		if production {
+			return "", fmt.Errorf("STRIPE_WEBHOOK_SECRET is required in production")
+		}
+		return localStripeWebhookSecret, nil
+	}
+	if production && secret == localStripeWebhookSecret {
+		return "", fmt.Errorf("STRIPE_WEBHOOK_SECRET must not use the local development default in production")
+	}
+	return secret, nil
+}
 
 // paymentsClock and paymentIDs are boundary-owned implementations of the
 // application ports.

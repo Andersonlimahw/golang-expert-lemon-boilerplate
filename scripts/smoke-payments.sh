@@ -103,6 +103,35 @@ cancel_code="$(post "/api/v1/payments/${cancel_id}/cancel" '')"
 check "payment cancel" 200 "$cancel_code"
 check "cancelled status" CANCELLED "$(field status)"
 
+# A signature-only callback can settle a synthetic local Stripe payment without
+# bearer auth. The body bytes sent here are the bytes signed below.
+webhook_key="payments-smoke-webhook-$(date +%s)-$RANDOM"
+webhook_create="$(post /api/v1/payments '{"amount":9.50,"currency":"USD","description":"synthetic webhook payment"}' "$webhook_key")"
+check "webhook seed" 201 "$webhook_create"
+webhook_payment_id="$(field id)"
+webhook_reference="$("${compose[@]}" exec -T postgres psql -U payments -d payments -Atc \
+  "SELECT provider_reference FROM payments WHERE id='${webhook_payment_id}'::uuid")"
+if [ -z "$webhook_reference" ]; then
+  echo "FAIL webhook seed has no Stripe provider reference"
+  failures=$((failures + 1))
+else
+  webhook_event_id="evt_smoke_$(date +%s)_$RANDOM"
+  webhook_timestamp="$(date +%s)"
+  webhook_secret="${STRIPE_WEBHOOK_SECRET:-whsec_local_dev}"
+  signed_event="$(python3 -c 'import hashlib,hmac,json,sys; event={"id":sys.argv[1],"type":"payment_intent.succeeded","created":int(sys.argv[2]),"data":{"object":{"id":sys.argv[3],"metadata":{"payment_id":sys.argv[4]}}}}; body=json.dumps(event,separators=(",",":")); signature=hmac.new(sys.argv[5].encode(),(sys.argv[2]+"."+body).encode(),hashlib.sha256).hexdigest(); print(body+"\t"+"t="+sys.argv[2]+",v1="+signature)' \
+    "$webhook_event_id" "$webhook_timestamp" "$webhook_reference" "$webhook_payment_id" "$webhook_secret")"
+  webhook_body="${signed_event%%$'\t'*}"
+  webhook_signature="${signed_event#*$'\t'}"
+  webhook_code="$(curl -s -o "$body" -D "$headers" -w '%{http_code}' -X POST "${base}/api/v1/webhooks/payments/stripe" \
+    -H 'Content-Type: application/json' -H "Stripe-Signature: $webhook_signature" --data-binary "$webhook_body" || true)"
+  check "signature-only webhook settlement" 200 "$webhook_code"
+  check "webhook outcome" COMPLETED "$(field outcome)"
+  webhook_duplicate_code="$(curl -s -o "$body" -D "$headers" -w '%{http_code}' -X POST "${base}/api/v1/webhooks/payments/stripe" \
+    -H 'Content-Type: application/json' -H "Stripe-Signature: $webhook_signature" --data-binary "$webhook_body" || true)"
+  check "webhook duplicate delivery" 200 "$webhook_duplicate_code"
+  check "duplicate webhook outcome" DUPLICATE "$(field outcome)"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "smoke-payments: ${failures} failure(s)"
   exit 1

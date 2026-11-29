@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/webhook"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/application"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/domain"
 )
 
@@ -71,9 +71,9 @@ func (v *Verifier) ProviderID() string { return ProviderID }
 // VerifyAndParse verifies the signature over the exact raw body, then parses
 // the event. Signature problems wrap webhook.ErrInvalidSignature; a signed
 // body that is not a Stripe event wraps webhook.ErrInvalidPayload.
-func (v *Verifier) VerifyAndParse(request webhook.Request) (webhook.Event, error) {
-	if err := v.Verify(request.Header.Get(SignatureHeader), request.RawBody); err != nil {
-		return webhook.Event{}, err
+func (v *Verifier) VerifyAndParse(request application.WebhookRequest) (application.WebhookEvent, error) {
+	if err := v.Verify(request.Signature, request.RawBody); err != nil {
+		return application.WebhookEvent{}, err
 	}
 	return v.Parse(request.RawBody)
 }
@@ -159,7 +159,7 @@ func parseHeader(header string) (int64, []string, error) {
 }
 
 func invalidSignature(reason string) error {
-	return fmt.Errorf("%w: %s", webhook.ErrInvalidSignature, reason)
+	return fmt.Errorf("%w: %s", application.ErrWebhookInvalidSignature, reason)
 }
 
 type stripeEvent struct {
@@ -177,16 +177,16 @@ type stripeEvent struct {
 }
 
 // Parse translates a verified Stripe event body. Call it only after Verify.
-func (v *Verifier) Parse(rawBody []byte) (webhook.Event, error) {
+func (v *Verifier) Parse(rawBody []byte) (application.WebhookEvent, error) {
 	var event stripeEvent
 	if err := json.Unmarshal(rawBody, &event); err != nil {
-		return webhook.Event{}, fmt.Errorf("%w: body is not a Stripe event", webhook.ErrInvalidPayload)
+		return application.WebhookEvent{}, fmt.Errorf("%w: body is not a Stripe event", application.ErrWebhookInvalidPayload)
 	}
 	if strings.TrimSpace(event.ID) == "" || event.Type == nil {
-		return webhook.Event{}, fmt.Errorf("%w: event has no id or type", webhook.ErrInvalidPayload)
+		return application.WebhookEvent{}, fmt.Errorf("%w: event has no id or type", application.ErrWebhookInvalidPayload)
 	}
 	eventType := *event.Type
-	parsed := webhook.Event{
+	parsed := application.WebhookEvent{
 		Provider:   ProviderID,
 		EventID:    event.ID,
 		EventType:  eventType,
@@ -206,14 +206,14 @@ func (v *Verifier) Parse(rawBody []byte) (webhook.Event, error) {
 	return parsed, nil
 }
 
-func outcome(eventType string) webhook.Outcome {
+func outcome(eventType string) application.WebhookOutcome {
 	switch eventType {
 	case "payment_intent.succeeded":
-		return webhook.OutcomeCompleted
+		return application.WebhookCompleted
 	case "payment_intent.payment_failed", "payment_intent.canceled":
-		return webhook.OutcomeCancelled
+		return application.WebhookCancelled
 	default:
-		return webhook.OutcomeIgnored
+		return application.WebhookIgnored
 	}
 }
 
