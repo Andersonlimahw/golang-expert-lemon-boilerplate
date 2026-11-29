@@ -1,0 +1,22 @@
+{
+  "priority": 2,
+  "request": {
+    "method": "POST",
+    "url": "/v1/screenings",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": "$..[?(@.amount == 4003)]"
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 5000,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "outcome": "CLEAR"
+    }
+  }
+}

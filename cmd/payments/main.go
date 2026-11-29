@@ -13,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/config"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,12 +32,21 @@ type databasePinger interface {
 	Ping(context.Context) error
 }
 
-// newRouter wires the public operational surface. Business modules are
-// attached here as they are implemented; nothing else may own routing.
-func newRouter(database databasePinger) *gin.Engine {
+// newRouter wires the public operational surface and the business modules
+// passed as mounts; nothing else may own routing.
+func newRouter(database databasePinger, mounts ...func(gin.IRouter)) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
-	router.Use(gin.Recovery())
+	// Client addresses come only from identityweb.ClientIP and the
+	// TRUSTED_PROXY_CIDRS allow-list; Gin's own forwarded-header parsing is off.
+	_ = router.SetTrustedProxies(nil)
+	router.Use(gin.Recovery(), sharedweb.Correlation())
+	router.NoRoute(func(c *gin.Context) {
+		sharedweb.Abort(c, http.StatusNotFound, "Resource Not Found", "The requested resource was not found.")
+	})
+	for _, mount := range mounts {
+		mount(router)
+	}
 
 	operational := router.Group("/actuator")
 	operational.GET("/health", readinessHandler(database))
@@ -129,11 +140,22 @@ func rebuildProjection(name string) error {
 func serve(databaseURL string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Configuration is validated before any connection so a bad deployment
+	// fails fast and closed.
+	identityConfig, err := config.Load()
+	if err != nil {
+		return err
+	}
 	database, err := postgres.OpenPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
+	identity, err := newIdentityModule(ctx, database, identityConfig)
+	if err != nil {
+		return err
+	}
+	defer identity.Close()
 
 	addr := os.Getenv("PAYMENTS_ADDR")
 	if addr == "" {
@@ -144,7 +166,7 @@ func serve(databaseURL string) error {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(database),
+		Handler:           newRouter(database, identity.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

@@ -25,9 +25,13 @@ The exact PostgreSQL, Redis, WireMock, Gin, pgx, Redis client, AMQP client, Test
 | Gin | `v1.12.0` | Latest GitHub release of `gin-gonic/gin` (tag `v1.12.0`, published 2026-02-28), confirmed via GitHub Releases API on 2026-11-23; resolved in `go.mod` and exercised by the local gate and operational-surface smoke. |
 | pgx | `v5.11.0` | Latest GitHub release of `jackc/pgx` (2026-09-07), GitHub Releases API on 2026-11-29. |
 | golang-migrate | `v4.20.1` | Latest GitHub release of `golang-migrate/migrate` (2026-09-09), GitHub Releases API on 2026-11-29. |
-| Testcontainers for Go | `v0.45.0` | Latest GitHub release of `testcontainers/testcontainers-go` (2026-11-05), GitHub Releases API on 2026-11-29. Integration tests require Docker and fail instead of skipping. |
+| WireMock | `3.13.2` | Pinned local stub image; the official Docker project lists the `3.13.2-2` image tag and verifies the image in its build workflow. [WireMock Docker tags](https://github.com/wiremock/wiremock-docker), [build workflow](https://github.com/wiremock/wiremock-docker/blob/main/.github/workflows/main.yml). |
+| Stripe Go SDK | `v87.2.0` | Resolved by the Go module proxy for stable API generation `v87`; Stripe's official SDK documents the `/v87` import path and API-version mapping. [Stripe Go SDK](https://github.com/stripe/stripe-go), [v87 migration guide](https://github.com/stripe/stripe-go/wiki). |
+| Testcontainers for Go | `v0.45.0` (core, `modules/postgres`, `modules/redis`) | Latest GitHub release of `testcontainers/testcontainers-go` (2026-11-05), GitHub Releases API on 2026-11-29; modules share the core release tag. Integration tests require Docker and fail instead of skipping. |
+| go-redis | `v9.24.1` | Latest GitHub release of `redis/go-redis` (2026-11-27), GitHub Releases API on 2026-11-29. Auth rate-limit Lua counter. |
+| golang.org/x/crypto | `v0.59.0` | Newest tag of `golang/crypto` (the repository publishes tags, not GitHub releases), GitHub tags API on 2026-11-29. BCrypt password hashing (reference cost 10). |
 | PostgreSQL image | `postgres:16.16-alpine` | Compose and Testcontainers; manifest resolved from Docker Hub on 2026-11-29. |
-| Redis image | `redis:7.4.7-alpine` | Compose; manifest resolved from Docker Hub on 2026-11-29. |
+| Redis image | `redis:7.4.7-alpine` | Compose and Testcontainers (`internal/shared/testinfra`); manifest resolved from Docker Hub on 2026-11-29. |
 | RabbitMQ image (local) | `rabbitmq:3.13.7-management-alpine` | Compose compatibility line; manifest resolved from Docker Hub on 2026-11-29. |
 | Build/runtime images | `golang:1.27.4-alpine`, `alpine:3.23.0` | `deploy/Dockerfile`; manifests resolved from Docker Hub on 2026-11-29. |
 

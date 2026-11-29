@@ -16,13 +16,31 @@ const modulePath = "github.com/Andersonlimahw/golang-expert-lemon-boilerplate"
 var domainModules = []string{"identity", "payments", "notifications"}
 
 // domainPath reports whether rel is a pure-domain package: a /domain subtree
-// of a business module or of internal/shared.
+// of a business module or of internal/shared. rel may be a file path
+// (internal/payments/domain/money.go) or an import path whose last segment is
+// the domain package itself (internal/payments/domain).
 func domainPath(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	if !strings.HasPrefix(rel, "internal/") {
 		return false
 	}
-	return strings.Contains(rel, "/domain/")
+	return strings.Contains(rel+"/", "/domain/")
+}
+
+func TestDomainPath(t *testing.T) {
+	cases := map[string]bool{
+		"internal/payments/domain/money.go": true,
+		"internal/payments/domain":          true,
+		"internal/shared/domain/clock":      true,
+		"internal/payments/domainx":         false,
+		"internal/payments/application":     false,
+		"cmd/payments/domain":               false,
+	}
+	for rel, want := range cases {
+		if got := domainPath(rel); got != want {
+			t.Errorf("domainPath(%q) = %t, want %t", rel, got, want)
+		}
+	}
 }
 
 // owningModule returns the business module that owns rel, or "".

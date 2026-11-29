@@ -1,0 +1,22 @@
+{
+  "priority": 2,
+  "request": {
+    "method": "POST",
+    "url": "/v1/screenings",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": "$..[?(@.amount == 4001)]"
+      }
+    ]
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "outcome": "DECLINED",
+      "reason": "Synthetic local decline for amount 4001.00"
+    }
+  }
+}
