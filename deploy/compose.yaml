@@ -1,7 +1,7 @@
 # Base local stack for the Go implementation. The project name, volumes and
 # the only published port (API on 18080) are isolated from the Java reference
 # stack, which owns 5432/6379/5672/8080 on this host. No fixed container_name.
-# Debug ports for databases/brokers live in compose.debug.yaml.
+# Debug ports for databases, brokers and WireMock live in compose.debug.yaml.
 name: golang-payments
 
 services:
@@ -38,6 +38,16 @@ services:
       timeout: 5s
       retries: 20
 
+  wiremock:
+    image: wiremock/wiremock:3.13.2
+    volumes:
+      - ./wiremock/mappings:/home/wiremock/mappings:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/__admin/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   migrate:
     build:
       context: ..
@@ -60,6 +70,8 @@ services:
       DATABASE_URL: postgres://payments:${POSTGRES_PASSWORD:-payments-local-only}@postgres:5432/payments?sslmode=disable
       REDIS_URL: redis://redis:6379/0
       RABBITMQ_URL: amqp://payments:${RABBITMQ_PASSWORD:-payments-local-only}@rabbitmq:5672/%2F
+      FRAUD_SCREENING_BASE_URL: http://wiremock:8080
+      STRIPE_BASE_URL: http://wiremock:8080
       # Identity. Empty JWT keys select an ephemeral local key pair (refused
       # when PAYMENTS_ENV is prod/production). Never commit real keys.
       JWT_ISSUER: ${JWT_ISSUER:-https://api.payments.muse.com}
@@ -83,6 +95,8 @@ services:
       redis:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      wiremock:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18080/actuator/health/readiness >/dev/null"]

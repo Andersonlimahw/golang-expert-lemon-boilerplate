@@ -1,0 +1,21 @@
+{
+  "priority": 2,
+  "request": {
+    "method": "POST",
+    "url": "/v1/screenings",
+    "bodyPatterns": [
+      {
+        "matchesJsonPath": "$..[?(@.amount == 4002)]"
+      }
+    ]
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "error": "synthetic local outage for amount 4002.00"
+    }
+  }
+}

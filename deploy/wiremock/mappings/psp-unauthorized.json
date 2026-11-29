@@ -1,0 +1,19 @@
+{
+  "priority": 10,
+  "request": {
+    "method": "POST",
+    "url": "/v1/payment_intents"
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "error": {
+        "type": "invalid_request_error",
+        "message": "Missing credentials or idempotency key on the local PSP stub."
+      }
+    }
+  }
+}
