@@ -40,6 +40,7 @@ func newPaymentsTestAPI(t *testing.T, requestedLimit ...string) (*api, *pgxpool.
 		"REDIS_URL": redisURL, "JWT_KEY_ID": "payments-jwt-key-test",
 		"JWT_PRIVATE_KEY": privatePEM, "JWT_PUBLIC_KEY": publicPEM,
 		"FRAUD_SCREENING_BASE_URL": providers.BaseURL, "STRIPE_BASE_URL": providers.BaseURL,
+		"STRIPE_WEBHOOK_SECRET":               "whsec_payments_test",
 		"PAYMENT_WRITE_RATE_LIMIT_PER_MINUTE": rateLimit,
 	}
 	getenv := func(name string) string { return values[name] }

@@ -109,3 +109,27 @@ func TestResolveMode(t *testing.T) {
 		})
 	}
 }
+
+func TestStripeWebhookSecretEnvironmentPolicy(t *testing.T) {
+	tests := []struct {
+		name      string
+		env       map[string]string
+		want      string
+		wantError bool
+	}{
+		{name: "local default", env: map[string]string{}, want: localStripeWebhookSecret},
+		{name: "local configured", env: map[string]string{"STRIPE_WEBHOOK_SECRET": "whsec_test"}, want: "whsec_test"},
+		{name: "production requires a secret", env: map[string]string{"PAYMENTS_ENV": "production"}, wantError: true},
+		{name: "production rejects local default", env: map[string]string{"PAYMENTS_ENV": "prod", "STRIPE_WEBHOOK_SECRET": localStripeWebhookSecret}, wantError: true},
+		{name: "production accepts configured secret", env: map[string]string{"PAYMENTS_ENV": "production", "STRIPE_WEBHOOK_SECRET": "whsec_external"}, want: "whsec_external"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			getenv := func(name string) string { return test.env[name] }
+			got, err := stripeWebhookSecret(getenv)
+			if (err != nil) != test.wantError || (err == nil && got != test.want) {
+				t.Fatalf("stripeWebhookSecret() = %q, %v; want %q, error=%t", got, err, test.want, test.wantError)
+			}
+		})
+	}
+}
