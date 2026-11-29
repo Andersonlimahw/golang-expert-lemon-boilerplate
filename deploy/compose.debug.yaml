@@ -1,5 +1,5 @@
-# Debug overlay: publishes data stores on loopback ports that do not collide
-# with the Java reference stack, for `go run ./cmd/payments` and psql/redis-cli.
+# Debug overlay: publishes local dependencies on loopback ports that do not
+# collide with the Java reference stack, for `go run ./cmd/payments` and CLIs.
 # Usage: docker compose -f deploy/compose.yaml -f deploy/compose.debug.yaml up -d
 services:
   postgres:
@@ -12,3 +12,7 @@ services:
     ports:
       - "127.0.0.1:15673:5672"
       - "127.0.0.1:25672:15672"
+  wiremock:
+    ports:
+      - "127.0.0.1:12111:8080"
+      - "127.0.0.1:18090:8080"

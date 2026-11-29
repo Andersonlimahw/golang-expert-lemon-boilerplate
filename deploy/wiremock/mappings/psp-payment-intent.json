@@ -1,0 +1,31 @@
+{
+  "priority": 5,
+  "request": {
+    "method": "POST",
+    "url": "/v1/payment_intents",
+    "headers": {
+      "Authorization": {
+        "matches": "Bearer .+"
+      },
+      "Idempotency-Key": {
+        "matches": "[0-9a-fA-F-]{36}"
+      },
+      "Content-Type": {
+        "contains": "application/x-www-form-urlencoded"
+      }
+    },
+    "bodyPatterns": [
+      {
+        "contains": "metadata[payment_id]="
+      }
+    ]
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\"id\":\"pi_local_{{request.headers.Idempotency-Key}}\",\"object\":\"payment_intent\",\"status\":\"requires_payment_method\"}",
+    "transformers": ["response-template"]
+  }
+}
