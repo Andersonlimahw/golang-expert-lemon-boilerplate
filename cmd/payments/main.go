@@ -156,6 +156,10 @@ func serve(databaseURL string) error {
 		return err
 	}
 	defer identity.Close()
+	payments, err := newPaymentsModule(database, identity.redis, identity.Verifier, os.Getenv)
+	if err != nil {
+		return err
+	}
 
 	addr := os.Getenv("PAYMENTS_ADDR")
 	if addr == "" {
@@ -166,7 +170,7 @@ func serve(databaseURL string) error {
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(database, identity.Mount),
+		Handler:           newRouter(database, identity.Mount, payments.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
