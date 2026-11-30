@@ -26,7 +26,10 @@ def main() -> int:
 
     expected: dict[tuple[str, str], Path] = {}
     for source in sorted(ROOT.rglob("*_integration_test.go")):
-        if any(part in {".git", ".local", ".tools", "vendor"} for part in source.parts):
+        # Mirror `go test ./...`: it skips directories starting with "." or
+        # "_" (such as .worktrees/ checkouts), plus testdata and vendor.
+        parts = source.parent.relative_to(ROOT).parts
+        if any(part.startswith((".", "_")) or part in {"testdata", "vendor"} for part in parts):
             continue
         relative = source.parent.relative_to(ROOT).as_posix()
         package = module if relative == "." else f"{module}/{relative}"

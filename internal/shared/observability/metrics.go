@@ -143,7 +143,7 @@ func (c *OperationalCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.poolWaitTimeSe, prometheus.CounterValue, stat.AcquireDuration().Seconds())
 		c.collectDatabase(ctx, ch)
 	}
-	c.collectQueues(ctx, ch)
+	c.collectQueues(ch)
 }
 
 func (c *OperationalCollector) collectDatabase(ctx context.Context, ch chan<- prometheus.Metric) {
@@ -188,21 +188,26 @@ func (c *OperationalCollector) collectDatabase(ctx context.Context, ch chan<- pr
 
 // collectQueues caches broker depths for ten seconds so frequent scrapes do
 // not open a broker connection each time.
-func (c *OperationalCollector) collectQueues(ctx context.Context, ch chan<- prometheus.Metric) {
+func (c *OperationalCollector) collectQueues(ch chan<- prometheus.Metric) {
 	if c.queueDepths == nil {
 		return
 	}
 	c.mu.Lock()
 	depths := c.cachedDepth
-	if time.Since(c.cachedAt) > 10*time.Second {
+	if c.cachedAt.IsZero() || time.Since(c.cachedAt) > 10*time.Second {
+		// The broker probe opens its own connection, so it gets its own
+		// budget instead of whatever the database queries left over.
+		ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 		fresh, err := c.queueDepths(ctx)
+		cancel()
 		if err != nil {
+			// Failures are not cached: the next scrape retries.
 			c.logger.Warn("metrics: broker queue depth failed", "error", err)
 			depths = nil
 		} else {
 			depths = fresh
+			c.cachedDepth, c.cachedAt = fresh, time.Now()
 		}
-		c.cachedDepth, c.cachedAt = depths, time.Now()
 	}
 	c.mu.Unlock()
 	for queue, count := range depths {

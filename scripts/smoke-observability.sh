@@ -49,7 +49,20 @@ check "API docs disabled by default" 404 "$docs"
 metrics_token="$(rtk proxy cat .local/metrics-scrape-token)"
 authorized="$(rtk proxy curl -s -o "$body" -D "$headers" -w '%{http_code}' "${base}/actuator/prometheus" -H "Authorization: Bearer $metrics_token" || true)"
 check "metrics with generated scrape token" 200 "$authorized"
-if ! rtk proxy rg -q '^payments_outbox_pending ' "$body" || ! rtk proxy rg -q '^payments_queue_messages' "$body"; then
+# Broker and database series are read at scrape time and omitted on a
+# transient failure, so allow a few scrapes right after startup.
+operational_seen=false
+for attempt in $(seq 1 10); do
+  if [ "$attempt" -gt 1 ]; then
+    rtk proxy sleep 1
+    rtk proxy curl -s -o "$body" "${base}/actuator/prometheus" -H "Authorization: Bearer $metrics_token" >/dev/null || true
+  fi
+  if rtk proxy rg -q '^payments_outbox_pending ' "$body" && rtk proxy rg -q '^payments_queue_messages' "$body"; then
+    operational_seen=true
+    break
+  fi
+done
+if [ "$operational_seen" != true ]; then
   echo "FAIL operational outbox and queue metrics missing"
   failures=$((failures + 1))
 else

@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -90,4 +91,34 @@ func TestOperationalCollectorCachesQueueDepths(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("queue depth callback calls = %d, want 1", got)
 	}
+}
+
+func TestOperationalCollectorRetriesQueueDepthsAfterFailure(t *testing.T) {
+	var calls atomic.Int64
+	collector := NewOperationalCollector(nil, func(context.Context) (map[string]int, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("broker not reachable yet")
+		}
+		return map[string]int{"notifications": 3}, nil
+	}, map[string]string{"notifications": "main"}, nil)
+	registry := prometheus.NewRegistry()
+	if err := registry.Register(collector); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Gather(); err != nil {
+		t.Fatal(err)
+	}
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("queue depth callback calls = %d, want 2 (failure must not be cached)", got)
+	}
+	for _, family := range families {
+		if family.GetName() == "payments_queue_messages" && len(family.Metric) == 1 {
+			return
+		}
+	}
+	t.Fatal("queue depth series missing after a successful retry")
 }
