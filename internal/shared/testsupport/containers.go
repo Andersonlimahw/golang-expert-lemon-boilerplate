@@ -14,6 +14,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcrabbitmq "github.com/testcontainers/testcontainers-go/modules/rabbitmq"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
 )
@@ -86,6 +87,12 @@ func StartRabbitMQ(ctx context.Context) (*RabbitMQ, error) {
 	container, err := tcrabbitmq.Run(ctx, RabbitMQImage,
 		tcrabbitmq.WithAdminUsername("payments"),
 		tcrabbitmq.WithAdminPassword("payments-test-only"),
+		// The module's 60s default is too short when several packages boot
+		// brokers in parallel on a loaded host; also wait for AMQP itself.
+		testcontainers.WithWaitStrategyAndDeadline(3*time.Minute,
+			wait.ForLog(".*Server startup complete.*").AsRegexp(),
+			wait.ForListeningPort("5672/tcp"),
+		),
 	)
 	if err != nil {
 		if container != nil {
