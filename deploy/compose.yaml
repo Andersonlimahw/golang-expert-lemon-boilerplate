@@ -77,7 +77,7 @@ services:
       EXPOSE_PUBLIC_DOCS_AND_METRICS: ${EXPOSE_PUBLIC_DOCS_AND_METRICS:-false}
       # Identity. Empty JWT keys select an ephemeral local key pair (refused
       # when PAYMENTS_ENV is prod/production). Never commit real keys.
-      JWT_ISSUER: ${JWT_ISSUER:-https://api.payments.muse.com}
+      JWT_ISSUER: ${JWT_ISSUER:-https://lemon.dev.br}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-payments-api}
       JWT_KEY_ID: ${JWT_KEY_ID:-payments-jwt-key-v1}
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}

@@ -69,7 +69,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	cfg.JWT = jwt.Config{
-		Issuer:               env("JWT_ISSUER", "https://api.payments.muse.com"),
+		Issuer:               env("JWT_ISSUER", "https://lemon.dev.br"),
 		Audience:             env("JWT_AUDIENCE", "payments-api"),
 		KeyID:                env("JWT_KEY_ID", "payments-jwt-key-v1"),
 		PrivateKeyPEM:        getenv("JWT_PRIVATE_KEY"),

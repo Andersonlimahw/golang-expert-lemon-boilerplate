@@ -31,7 +31,7 @@ spec:
             - name: TRACING_SAMPLING_PROBABILITY
               value: "0.1"
             - name: JWT_ISSUER
-              value: https://api.payments.example.com
+              value: https://lemon.dev.br
             - name: JWT_AUDIENCE
               value: payments-api
             - name: DATABASE_URL

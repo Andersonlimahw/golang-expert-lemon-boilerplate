@@ -21,7 +21,7 @@ func TestDefaultsMatchTheReference(t *testing.T) {
 	if cfg.JWT.AccessTokenTTL != 15*time.Minute || cfg.RefreshTokenTTL != 7*24*time.Hour {
 		t.Fatalf("TTLs = %v, %v", cfg.JWT.AccessTokenTTL, cfg.RefreshTokenTTL)
 	}
-	if cfg.JWT.Issuer != "https://api.payments.muse.com" || cfg.JWT.Audience != "payments-api" || cfg.JWT.KeyID != "payments-jwt-key-v1" {
+	if cfg.JWT.Issuer != "https://lemon.dev.br" || cfg.JWT.Audience != "payments-api" || cfg.JWT.KeyID != "payments-jwt-key-v1" {
 		t.Fatalf("JWT defaults = %+v", cfg.JWT)
 	}
 }
