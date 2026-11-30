@@ -33,7 +33,9 @@ services:
       RABBITMQ_DEFAULT_USER: payments
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-payments-local-only}
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # `ping` passes before the AMQP listener opens; require open ports so
+      # dependants start only when 5672 accepts connections.
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
       timeout: 5s
       retries: 20

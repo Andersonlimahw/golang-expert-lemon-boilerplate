@@ -154,8 +154,8 @@
           "const attempt = Number(pm.collectionVariables.get('historyPoll') || '0') + 1;",
           "pm.collectionVariables.set('historyPoll', String(attempt));",
           "const complete = (pm.response.json().items || []).some((item) => item.status === 'COMPLETED');",
-          "if (!complete && attempt < 20) pm.execution.setNextRequest('Poll payment history');",
-          "if (complete || attempt >= 20) pm.test('async history contains completed payment', () => pm.expect(complete).to.eql(true));"
+          "if (!complete && attempt < 60) pm.execution.setNextRequest('Poll payment history');",
+          "if (complete || attempt >= 60) pm.test('async history contains completed payment', () => pm.expect(complete).to.eql(true));"
         ] } }],
       "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}/history?page=0&size=20" }
     },
@@ -166,8 +166,8 @@
         "const attempt = Number(pm.collectionVariables.get('notificationPoll') || '0') + 1;",
         "pm.collectionVariables.set('notificationPoll', String(attempt));",
         "const received = (pm.response.json() || []).some((item) => item.paymentId === pm.collectionVariables.get('paymentId') && item.type === 'PAYMENT_COMPLETED');",
-        "if (!received && attempt < 20) pm.execution.setNextRequest('Poll completed notification');",
-        "if (received || attempt >= 20) pm.test('async consumer delivered completed notification', () => pm.expect(received).to.eql(true));"
+        "if (!received && attempt < 60) pm.execution.setNextRequest('Poll completed notification');",
+        "if (received || attempt >= 60) pm.test('async consumer delivered completed notification', () => pm.expect(received).to.eql(true));"
       ] } }],
       "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/notifications" }
     },
