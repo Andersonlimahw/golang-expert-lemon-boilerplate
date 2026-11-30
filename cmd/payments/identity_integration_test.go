@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,7 +41,7 @@ func newAPI(t *testing.T, pool *pgxpool.Pool, values map[string]string) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, err := newIdentityModule(context.Background(), pool, cfg)
+	module, err := newIdentityModule(context.Background(), pool, cfg, func(name string) string { return values[name] })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +297,43 @@ func TestIdentityHTTPIntegration(t *testing.T) {
 				t.Fatalf("logout body %q = %d", body, got.code)
 			}
 		}
+	})
+
+	t.Run("erasure destroys user data and invalidates payment cache and rate limit", func(t *testing.T) {
+		ip := uniqueIP()
+		email := uniqueEmail("erase")
+		registered := a.register(ip, email)
+		if registered.code != http.StatusCreated {
+			t.Fatalf("register = %d %v", registered.code, registered.body)
+		}
+		userID := registered.body["id"].(string)
+		loggedIn := a.login(ip, email, "password123")
+		if loggedIn.code != http.StatusOK {
+			t.Fatalf("login = %d %v", loggedIn.code, loggedIn.body)
+		}
+		access := loggedIn.body["accessToken"].(string)
+		refresh := loggedIn.body["refreshToken"].(string)
+		paymentID := id.NewUUID()
+		if _, err := pool.Exec(context.Background(), `INSERT INTO payments
+			(id, user_id, amount, currency, description, status, created_at, updated_at, version)
+			VALUES ($1::uuid, $2::uuid, 10.00, 'BRL', 'private', 'PENDING', NOW(), NOW(), 1)`, paymentID, userID); err != nil {
+			t.Fatal(err)
+		}
+		cacheKey := paymentCacheKeyPrefix + paymentID
+		rateKey := "ratelimit:payments:write:v1:" + userID
+		if err := a.module.redis.Set(context.Background(), cacheKey, `{"description":"private"}`, time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.module.redis.Set(context.Background(), rateKey, 7, time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.call(http.MethodDelete, "/api/v1/users/"+userID, ip, "", "Authorization", "Bearer "+access); got.code != http.StatusNoContent {
+			t.Fatalf("delete user = %d %v", got.code, got.body)
+		}
+		if exists, err := a.module.redis.Exists(context.Background(), cacheKey, rateKey).Result(); err != nil || exists != 0 {
+			t.Fatalf("cache/rate keys remaining = %d, %v", exists, err)
+		}
+		expectProblem(t, a.refresh(ip, refresh), http.StatusUnauthorized)
 	})
 
 	t.Run("IP and account quotas return 429 with Retry-After 60", func(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/adapters/jwt"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
 )
 
 // Config is the resolved identity configuration.
@@ -25,6 +26,7 @@ type Config struct {
 	IPRateLimit      int
 	AccountRateLimit int
 	TrustedProxies   []*net.IPNet
+	PrivacyKEKs      privacy.KEKs
 }
 
 // IsProduction reports whether fail-closed production rules apply. The
@@ -84,6 +86,9 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		if strings.TrimSpace(cfg.JWT.PrivateKeyPEM) == "" || strings.TrimSpace(cfg.JWT.PublicKeyPEM) == "" {
 			return nil, errors.New("config: JWT_PRIVATE_KEY and JWT_PUBLIC_KEY are required in production; ephemeral keys are forbidden")
 		}
+	}
+	if cfg.PrivacyKEKs, err = privacy.LoadKEKs(getenv, cfg.IsProduction()); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
 	}
 	if cfg.BcryptCost < 4 || cfg.BcryptCost > 31 {
 		return nil, fmt.Errorf("config: BCRYPT_COST must be between 4 and 31, got %d", cfg.BcryptCost)

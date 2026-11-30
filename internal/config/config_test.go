@@ -48,6 +48,10 @@ func TestRejectsInvalidConfiguration(t *testing.T) {
 		"bad CIDR":                {"TRUSTED_PROXY_CIDRS": "10.0.0.1"},
 		"bad duration":            {"ACCESS_TOKEN_TTL": "P1M"},
 		"production without keys": {"PAYMENTS_ENV": "prod", "REDIS_URL": "redis://redis:6379/0"},
+		"production without privacy key": {
+			"PAYMENTS_ENV": "production", "REDIS_URL": "redis://redis:6379/0",
+			"JWT_PRIVATE_KEY": "private", "JWT_PUBLIC_KEY": "public",
+		},
 		"production without redis": {
 			"PAYMENTS_ENV": "production", "JWT_PRIVATE_KEY": "secret-private", "JWT_PUBLIC_KEY": "public",
 		},

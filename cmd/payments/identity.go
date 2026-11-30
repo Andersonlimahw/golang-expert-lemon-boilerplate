@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -16,20 +19,34 @@ import (
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/adapters/ratelimit"
 	identityapp "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/application"
 	identityweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/web"
+	paymentratelimit "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/ratelimit"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/id"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
+	privacydb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy/postgres"
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 )
+
+const paymentCacheKeyPrefix = "payment:cache:"
 
 // identityModule is the wired identity slice: auth routes plus the bearer
 // verifier that later modules use through sharedweb.RequireBearer.
 type identityModule struct {
-	handlers *identityweb.Handlers
-	Verifier sharedweb.TokenVerifier
-	redis    *redis.Client
+	handlers     *identityweb.Handlers
+	Verifier     sharedweb.TokenVerifier
+	Protector    *privacy.Protector
+	redis        *redis.Client
+	writeLimiter *paymentratelimit.Limiter
 }
 
 // newIdentityModule wires identity on the shared pool and schema.
-func newIdentityModule(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config) (*identityModule, error) {
+func newIdentityModule(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config, envReaders ...func(string) string) (*identityModule, error) {
+	if len(envReaders) > 1 {
+		return nil, errors.New("identity: at most one environment reader is allowed")
+	}
+	getenv := os.Getenv
+	if len(envReaders) == 1 && envReaders[0] != nil {
+		getenv = envReaders[0]
+	}
 	issuer, err := newIssuer(cfg)
 	if err != nil {
 		return nil, err
@@ -46,12 +63,28 @@ func newIdentityModule(ctx context.Context, pool *pgxpool.Pool, cfg *config.Conf
 	if err != nil {
 		return nil, err
 	}
+	writeLimit, err := paymentWriteRateLimit(getenv)
+	if err != nil {
+		if client != nil {
+			_ = client.Close()
+		}
+		return nil, err
+	}
+	writeLimiter := paymentratelimit.New(client, writeLimit)
+	protector, err := newPrivacyProtector(cfg.PrivacyKEKs)
+	if err != nil {
+		if client != nil {
+			_ = client.Close()
+		}
+		return nil, err
+	}
 	service := identityapp.NewService(identityapp.Options{
-		Users:           identitypg.NewUsers(pool),
-		Families:        identitypg.NewFamilies(pool),
+		Users:           identitypg.NewUsers(pool, protector),
+		Families:        identitypg.NewFamilies(pool, protector),
 		Hasher:          hasher,
 		Issuer:          issuer,
 		Limiter:         ratelimit.New(client, cfg.IPRateLimit, cfg.AccountRateLimit),
+		ErasureEffects:  userErasureEffects{pool: pool, redis: client, writeLimiter: writeLimiter},
 		AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
 		RefreshTokenTTL: cfg.RefreshTokenTTL,
 		DummyHash:       dummyHash,
@@ -59,14 +92,84 @@ func newIdentityModule(ctx context.Context, pool *pgxpool.Pool, cfg *config.Conf
 		NewToken:        id.NewOpaqueToken,
 	})
 	return &identityModule{
-		handlers: identityweb.NewHandlers(service, cfg.TrustedProxies),
-		Verifier: tokenVerifier{issuer: issuer},
-		redis:    client,
+		handlers:     identityweb.NewHandlers(service, cfg.TrustedProxies),
+		Verifier:     tokenVerifier{issuer: issuer},
+		Protector:    protector,
+		redis:        client,
+		writeLimiter: writeLimiter,
 	}, nil
 }
 
+type userErasureEffects struct {
+	pool         *pgxpool.Pool
+	redis        *redis.Client
+	writeLimiter *paymentratelimit.Limiter
+}
+
+func (e userErasureEffects) AfterUserErasure(ctx context.Context, userID string) error {
+	target, err := uuid.Parse(userID)
+	if err != nil || target == uuid.Nil {
+		return errors.New("identity: invalid user id for cache invalidation")
+	}
+	var firstErr error
+	if e.writeLimiter != nil {
+		if err := e.writeLimiter.ForgetUser(ctx, target.String()); err != nil {
+			firstErr = err
+		}
+	}
+	if e.redis == nil {
+		return firstErr
+	}
+	rows, err := e.pool.Query(ctx, `SELECT id FROM payments WHERE user_id = $1`, target)
+	if err != nil {
+		if firstErr == nil {
+			firstErr = err
+		}
+		return firstErr
+	}
+	defer rows.Close()
+	keys := make([]string, 0, 500)
+	delBatch := func() {
+		if len(keys) == 0 {
+			return
+		}
+		if err := e.redis.Del(ctx, keys...).Err(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		keys = keys[:0]
+	}
+	for rows.Next() {
+		var paymentID uuid.UUID
+		if err := rows.Scan(&paymentID); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			break
+		}
+		keys = append(keys, paymentCacheKeyPrefix+paymentID.String())
+		if len(keys) == cap(keys) {
+			delBatch()
+		}
+	}
+	if err := rows.Err(); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	delBatch()
+	if firstErr != nil {
+		return fmt.Errorf("identity: post-erasure cache or quota invalidation failed: %w", firstErr)
+	}
+	return nil
+}
+
 // Mount registers the public auth routes.
-func (m *identityModule) Mount(router gin.IRouter) { identityweb.RegisterRoutes(router, m.handlers) }
+func (m *identityModule) Mount(router gin.IRouter) {
+	identityweb.RegisterRoutes(router, m.handlers, m.Verifier)
+}
+
+func newPrivacyProtector(keks privacy.KEKs) (*privacy.Protector, error) {
+	keys := privacydb.NewKeys(keks)
+	return privacy.NewProtector(keys, privacy.PlatformRegistrations()...)
+}
 
 // Close releases the Redis client.
 func (m *identityModule) Close() {

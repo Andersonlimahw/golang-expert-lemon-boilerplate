@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
 )
 
 const (
@@ -77,19 +78,37 @@ type RecordedEvent struct {
 // Store appends and reads events. It is stateless apart from the registry
 // and safe for concurrent use.
 type Store struct {
-	registry *Registry
+	registry  *Registry
+	protector *privacy.Protector
 }
 
 // New returns a store that validates appends and upcasts reads with registry.
-func New(registry *Registry) *Store {
+func New(registry *Registry, protectors ...*privacy.Protector) *Store {
 	if registry == nil {
 		panic("eventstore: nil registry")
 	}
-	return &Store{registry: registry}
+	if len(protectors) > 1 {
+		panic("eventstore: at most one privacy protector is allowed")
+	}
+	var protector *privacy.Protector
+	if len(protectors) == 1 {
+		protector = protectors[0]
+	}
+	return &Store{registry: registry, protector: protector}
 }
 
 // Registry returns the registry the store was built with.
 func (s *Store) Registry() *Registry { return s.registry }
+
+// LockSubjectForWrite serializes a subject-scoped write with LGPD erasure.
+// Stores created without a protector retain their original behavior for
+// contexts that do not enable privacy protection.
+func (s *Store) LockSubjectForWrite(ctx context.Context, tx pgx.Tx, subject uuid.UUID) (bool, error) {
+	if s.protector == nil {
+		return true, nil
+	}
+	return s.protector.LockSubjectForWrite(ctx, tx, subject)
+}
 
 // Append writes events to one stream inside the caller's transaction, so the
 // caller can add projection and outbox rows atomically. expectedVersion is the
@@ -114,6 +133,12 @@ func (s *Store) Append(ctx context.Context, tx pgx.Tx, streamType string, stream
 		normalized, err := s.normalize(event)
 		if err != nil {
 			return nil, err
+		}
+		if s.protector != nil {
+			normalized.Payload, err = s.protector.Protect(ctx, tx, normalized.EventType, normalized.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("eventstore: protect %s payload: %w", normalized.EventType, err)
+			}
 		}
 		prepared[i] = normalized
 	}
@@ -238,10 +263,10 @@ func (s *Store) ReadStream(ctx context.Context, db postgres.DBTX, streamType str
 	if err != nil {
 		return nil, fmt.Errorf("eventstore: read stream: %w", err)
 	}
-	return s.collect(rows)
+	return s.collect(ctx, db, rows)
 }
 
-func (s *Store) collect(rows pgx.Rows) ([]RecordedEvent, error) {
+func (s *Store) collect(ctx context.Context, db postgres.DBTX, rows pgx.Rows) ([]RecordedEvent, error) {
 	defer rows.Close()
 	var events []RecordedEvent
 	for rows.Next() {
@@ -269,8 +294,22 @@ func (s *Store) collect(rows pgx.Rows) ([]RecordedEvent, error) {
 		event.SchemaVersion = version
 		events = append(events, event)
 	}
+	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("eventstore: read events: %w", err)
+	}
+	// Reveal only after closing the result set. When db is a pgx.Tx, loading
+	// each subject's DEK while these rows are open reuses the same connection
+	// and fails with "conn busy".
+	if s.protector != nil {
+		for i := range events {
+			event := &events[i]
+			revealed, err := s.protector.Reveal(ctx, db, event.EventType, event.Payload)
+			if err != nil {
+				return nil, fmt.Errorf("eventstore: reveal %s payload: %w", event.EventType, err)
+			}
+			event.Payload = revealed
+		}
 	}
 	return events, nil
 }

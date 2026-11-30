@@ -21,7 +21,13 @@ import (
 )
 
 func TestAsyncPaymentHistoryAndNotificationsHTTPIntegration(t *testing.T) {
-	api, pool, _, _ := newPaymentsTestAPI(t)
+	fraud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"outcome":"CLEAR"}`))
+	}))
+	t.Cleanup(fraud.Close)
+	api, pool, _, _ := newPaymentsTestAPIWithFraudURL(t, fraud.URL)
 	ownerIP, otherIP := uniqueIP(), uniqueIP()
 	ownerToken, _ := api.mustLogin(ownerIP, uniqueEmail("ProjectionOwner"))
 	otherEmail := uniqueEmail("ProjectionOther")

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
 )
 
 // Snapshot is a serialized aggregate state at StreamVersion. Snapshots are a
@@ -36,6 +37,29 @@ func (s *Store) SaveSnapshot(ctx context.Context, db postgres.DBTX, snap Snapsho
 	}
 	if !json.Valid(snap.State) {
 		return fmt.Errorf("%w: snapshot state is not valid JSON", ErrInvalidEvent)
+	}
+	if s.protector != nil {
+		if tx, ok := db.(pgx.Tx); ok {
+			return s.saveSnapshot(ctx, tx, snap)
+		}
+		beginner, ok := db.(postgres.TxBeginner)
+		if !ok {
+			return errors.New("eventstore: protected snapshots require a transaction-capable database")
+		}
+		return postgres.InTx(ctx, beginner, func(tx pgx.Tx) error {
+			return s.saveSnapshot(ctx, tx, snap)
+		})
+	}
+	return s.saveSnapshot(ctx, db, snap)
+}
+
+func (s *Store) saveSnapshot(ctx context.Context, db postgres.DBTX, snap Snapshot) error {
+	if s.protector != nil {
+		protected, err := s.protector.Protect(ctx, db.(privacy.Transaction), "snapshot:"+snap.StreamType, snap.State)
+		if err != nil {
+			return fmt.Errorf("eventstore: protect %s snapshot: %w", snap.StreamType, err)
+		}
+		snap.State = protected
 	}
 	_, err := db.Exec(ctx, `
 		INSERT INTO snapshots (stream_type, stream_id, stream_version, schema_version, state)
@@ -69,5 +93,11 @@ func (s *Store) LoadSnapshot(ctx context.Context, db postgres.DBTX, streamType s
 		return Snapshot{}, false, fmt.Errorf("eventstore: load snapshot: %w", err)
 	}
 	snap.State = json.RawMessage(state)
+	if s.protector != nil {
+		snap.State, err = s.protector.Reveal(ctx, db, "snapshot:"+streamType, snap.State)
+		if err != nil {
+			return Snapshot{}, false, fmt.Errorf("eventstore: reveal %s snapshot: %w", streamType, err)
+		}
+	}
 	return snap, true, nil
 }

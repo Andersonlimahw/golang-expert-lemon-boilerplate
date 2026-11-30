@@ -94,6 +94,9 @@ func (s *Service) Login(ctx context.Context, clientIP, email, password string) (
 	family := domain.StartFamily(s.newID(), user.ID, s.newID(), HashToken(rawRefresh),
 		now.Add(s.refreshTokenTTL), now)
 	if err := s.families.Create(ctx, family); err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, apperr.Unauthorized("User account is disabled")
+		}
 		return nil, apperr.Wrapf(apperr.KindUnavailable, err, "Could not authenticate.")
 	}
 	return s.tokens(user, rawRefresh)
@@ -122,6 +125,8 @@ func (s *Service) Refresh(ctx context.Context, clientIP, rawRefreshToken string)
 		return nil, apperr.Unauthorized("Refresh token is expired")
 	case errors.Is(err, ErrTokenNotFound), errors.Is(err, domain.ErrTokenNotFound):
 		return nil, apperr.Unauthorized("Invalid refresh token")
+	case errors.Is(err, ErrUserNotFound):
+		return nil, apperr.Unauthorized("User account is disabled")
 	default:
 		return nil, apperr.Wrapf(apperr.KindUnavailable, err, "Could not refresh the session.")
 	}
@@ -147,6 +152,34 @@ func (s *Service) Logout(ctx context.Context, rawRefreshToken string) error {
 	}
 	if err := s.families.RevokeByTokenHash(ctx, HashToken(rawRefreshToken), reasonLogout, s.now()); err != nil {
 		return apperr.Wrapf(apperr.KindUnavailable, err, "Could not complete logout.")
+	}
+	return nil
+}
+
+// EraseUser implements the authenticated owner-or-admin right to erasure.
+// The durable transaction commits before account-limit cache invalidation.
+func (s *Service) EraseUser(ctx context.Context, userID, actorID string, admin bool) error {
+	user, err := s.users.FindByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return apperr.NotFound("User not found")
+		}
+		return apperr.Wrapf(apperr.KindUnavailable, err, "Could not erase the account.")
+	}
+	if !admin && actorID != userID {
+		return apperr.Forbidden("Only the user or an administrator can erase this account")
+	}
+	if err := s.users.Anonymize(ctx, userID, actorID, s.now()); err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return apperr.NotFound("User not found")
+		}
+		return apperr.Wrapf(apperr.KindUnavailable, err, "Could not erase the account.")
+	}
+	s.limiter.ForgetAccount(ctx, user.Email)
+	if s.erasureEffects != nil {
+		if err := s.erasureEffects.AfterUserErasure(ctx, userID); err != nil {
+			return apperr.Wrapf(apperr.KindUnavailable, err, "Could not invalidate erased account data.")
+		}
 	}
 	return nil
 }

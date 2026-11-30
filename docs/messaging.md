@@ -28,7 +28,7 @@ The command takes an exclusive PostgreSQL advisory lock; serving processes take 
 
 ## Current limits
 
-Projection lag, queue depth, retries, and dead-letter counts do not yet have the final Prometheus/OpenTelemetry instrumentation. Notification event payloads are linked to user IDs and still need the platform's crypto-shredding slice before personal data handling is complete. Cache invalidation and bounded retention are also pending; see the [parity matrix](paridade-java-go.md).
+Projection lag, queue depth, retries, and dead-letter counts do not yet have the final Prometheus/OpenTelemetry instrumentation. User-linked notification payloads are protected by per-user crypto-shredding. Payment detail cache, eviction after payment mutations, and bounded retention/cleanup remain pending; user-erasure cache invalidation already runs after commit. See the [parity matrix](paridade-java-go.md).
 
 ## Eval
 

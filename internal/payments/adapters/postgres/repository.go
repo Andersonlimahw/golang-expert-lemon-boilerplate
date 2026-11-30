@@ -107,6 +107,10 @@ func (r *Repository) Save(ctx context.Context, payment *domain.Payment) error {
 	if err != nil {
 		return fmt.Errorf("payments: payment id is not a UUID: %w", err)
 	}
+	userID, err := uuid.Parse(string(payment.UserID()))
+	if err != nil {
+		return fmt.Errorf("payments: user id is not a UUID: %w", err)
+	}
 	metadata := eventstore.MetadataFromContext(ctx).JSON()
 	events := make([]eventstore.NewEvent, len(uncommitted))
 	messages := make([]outbox.Message, 0, len(uncommitted))
@@ -132,6 +136,13 @@ func (r *Repository) Save(ctx context.Context, payment *domain.Payment) error {
 	}
 
 	return postgres.InTx(ctx, r.db, func(tx pgx.Tx) error {
+		allowed, err := r.store.LockSubjectForWrite(ctx, tx, userID)
+		if err != nil {
+			return fmt.Errorf("payments: lock user privacy key: %w", err)
+		}
+		if !allowed {
+			return domain.NewError(domain.ErrNotFound, "Payment owner not found")
+		}
 		if _, err := r.store.Append(ctx, tx, StreamType, streamID, payment.ExpectedVersion(), events); err != nil {
 			if errors.Is(err, eventstore.ErrConcurrencyConflict) {
 				return domain.WrapError(domain.ErrConflict,

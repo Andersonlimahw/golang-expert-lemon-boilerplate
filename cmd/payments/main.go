@@ -145,12 +145,20 @@ func rebuildProjection(name string) error {
 		return err
 	}
 	defer database.Close()
+	identityConfig, err := config.Load()
+	if err != nil {
+		return err
+	}
+	protector, err := newPrivacyProtector(identityConfig.PrivacyKEKs)
+	if err != nil {
+		return err
+	}
 	guard, err := maintenance.AcquireRebuild(ctx, database)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = guard.Close() }()
-	store, err := newEventStore()
+	store, err := newEventStore(protector)
 	if err != nil {
 		return err
 	}
@@ -194,7 +202,11 @@ func serve(databaseURL string) error {
 		return err
 	}
 	defer identity.Close()
-	payments, err := newPaymentsModule(database, identity.redis, identity.Verifier, os.Getenv)
+	store, err := newEventStore(identity.Protector)
+	if err != nil {
+		return err
+	}
+	payments, err := newPaymentsModule(database, identity.redis, identity.Verifier, os.Getenv, store, identity.writeLimiter)
 	if err != nil {
 		return err
 	}

@@ -7,11 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/application"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
+	privacydb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy/postgres"
 )
 
 // Reasons recorded on durable revocations. They are stored, never returned.
@@ -23,11 +26,21 @@ const (
 // Users implements application.UserRepository on the shared users and
 // user_credentials tables.
 type Users struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	protector *privacy.Protector
 }
 
 // NewUsers builds the user repository on the shared pool.
-func NewUsers(pool *pgxpool.Pool) *Users { return &Users{pool: pool} }
+func NewUsers(pool *pgxpool.Pool, protectors ...*privacy.Protector) *Users {
+	if len(protectors) > 1 {
+		panic("identity/postgres: at most one privacy protector is allowed")
+	}
+	users := &Users{pool: pool}
+	if len(protectors) == 1 {
+		users.protector = protectors[0]
+	}
+	return users
+}
 
 // Create persists the user projection, its credentials and the registration
 // event in one transaction. The password hash is computed by the caller
@@ -41,7 +54,7 @@ func (u *Users) Create(ctx context.Context, user *domain.User, passwordHash stri
 
 	// The stream version is checked before the projection insert so the
 	// expected-version contract holds even for the first event.
-	if err := appendEvents(ctx, tx, domain.StreamUser, user.ID, 0, user.Events()); err != nil {
+	if err := appendEventsProtected(ctx, tx, domain.StreamUser, user.ID, 0, user.Events(), u.protector); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO users
@@ -59,6 +72,69 @@ func (u *Users) Create(ctx context.Context, user *domain.User, passwordHash stri
 	if _, err := tx.Exec(ctx, `INSERT INTO user_credentials (user_id, password_hash, updated_at)
 		VALUES ($1::uuid, $2, $3)`, user.ID, passwordHash, user.UpdatedAt); err != nil {
 		return fmt.Errorf("postgres: insert credentials: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// Anonymize commits the tombstone, destroyed key, disabled identity,
+// credential removal, no-PII event and projection/outbox sanitation together.
+func (u *Users) Anonymize(ctx context.Context, userID, requestedBy string, now time.Time) error {
+	target, err := uuid.Parse(userID)
+	if err != nil || target == uuid.Nil {
+		return application.ErrUserNotFound
+	}
+	actor, err := uuid.Parse(requestedBy)
+	if err != nil || actor == uuid.Nil {
+		return errors.New("identity: requesting user id is invalid")
+	}
+	if u.protector == nil {
+		return errors.New("identity: privacy protector is required for user erasure")
+	}
+	tx, err := u.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var version int64
+	err = tx.QueryRow(ctx, `SELECT version FROM users WHERE id = $1 FOR UPDATE`, target).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.ErrUserNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: lock user for erasure: %w", err)
+	}
+	var alreadyErased bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM lgpd_tombstones WHERE user_id = $1)`, target).Scan(&alreadyErased); err != nil {
+		return fmt.Errorf("postgres: check erasure tombstone: %w", err)
+	}
+	if alreadyErased {
+		return tx.Commit(ctx)
+	}
+	now = now.UTC()
+	if err := u.protector.Destroy(ctx, tx, target, now); err != nil {
+		return fmt.Errorf("postgres: destroy user data key: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO lgpd_tombstones (user_id, requested_at, requested_by) VALUES ($1, $2, $3)`, target, now, actor); err != nil {
+		return fmt.Errorf("postgres: record erasure tombstone: %w", err)
+	}
+	event := domain.Event{
+		Name: domain.EventAnonymizationAsked, SchemaVersion: 1, OccurredAt: now,
+		Data: map[string]any{"userId": target.String(), "requestedBy": actor.String(), "occurredAt": now},
+	}
+	if err := appendEvents(ctx, tx, domain.StreamUser, target.String(), version, []domain.Event{event}); err != nil {
+		return fmt.Errorf("postgres: append erasure event: %w", err)
+	}
+	redactedEmail := "redacted-" + target.String() + "@deleted.lgpd"
+	if _, err := tx.Exec(ctx, `UPDATE users SET email = $2, email_normalized = $2,
+		display_name = $3, enabled = FALSE, version = version + 1, updated_at = $4 WHERE id = $1`,
+		target, redactedEmail, privacy.Redacted, now); err != nil {
+		return fmt.Errorf("postgres: anonymize user projection: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_credentials WHERE user_id = $1`, target); err != nil {
+		return fmt.Errorf("postgres: remove user credentials: %w", err)
+	}
+	if err := privacydb.EraseUserData(ctx, tx, target); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -135,11 +211,21 @@ func splitRoles(roles string) []string {
 // Families implements application.FamilyRepository on the shared
 // refresh_token_families and refresh_tokens projections.
 type Families struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	protector *privacy.Protector
 }
 
 // NewFamilies builds the refresh-family repository on the shared pool.
-func NewFamilies(pool *pgxpool.Pool) *Families { return &Families{pool: pool} }
+func NewFamilies(pool *pgxpool.Pool, protectors ...*privacy.Protector) *Families {
+	if len(protectors) > 1 {
+		panic("identity/postgres: at most one privacy protector is allowed")
+	}
+	families := &Families{pool: pool}
+	if len(protectors) == 1 {
+		families.protector = protectors[0]
+	}
+	return families
+}
 
 // Create persists a new family, its first token and the start event.
 func (f *Families) Create(ctx context.Context, family *domain.Family) error {
@@ -148,6 +234,9 @@ func (f *Families) Create(ctx context.Context, family *domain.Family) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := f.lockUserForWrite(ctx, tx, family.UserID); err != nil {
+		return err
+	}
 
 	if err := appendEvents(ctx, tx, domain.StreamRefreshTokenFamily, family.ID, 0, family.Events()); err != nil {
 		return err
@@ -200,6 +289,9 @@ func (f *Families) Rotate(ctx context.Context, oldHash, newHash, newTokenID stri
 	if err != nil {
 		return nil, err
 	}
+	if err := f.lockUserForWrite(ctx, tx, family.UserID); err != nil {
+		return nil, err
+	}
 	state := snapshotOf(family)
 
 	rotateErr := family.Rotate(oldHash, newHash, newTokenID, newExpiresAt, now)
@@ -227,6 +319,24 @@ func (f *Families) Rotate(ctx context.Context, oldHash, newHash, newTokenID stri
 		return nil, rotateErr
 	}
 	return family, nil
+}
+
+func (f *Families) lockUserForWrite(ctx context.Context, tx pgx.Tx, userID string) error {
+	if f.protector == nil {
+		return nil
+	}
+	parsed, err := uuid.Parse(userID)
+	if err != nil || parsed == uuid.Nil {
+		return application.ErrUserNotFound
+	}
+	allowed, err := f.protector.LockSubjectForWrite(ctx, tx, parsed)
+	if err != nil {
+		return fmt.Errorf("postgres: lock user privacy key: %w", err)
+	}
+	if !allowed {
+		return application.ErrUserNotFound
+	}
+	return nil
 }
 
 // RevokeByTokenHash revokes the family owning the hash. Unknown tokens are a
