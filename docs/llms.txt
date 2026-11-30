@@ -11,6 +11,7 @@ Read the current API contract and parity status before changing behavior. ADRs r
 - [Supported toolchain and broker versions](platform-versions.md): current version choices and official release evidence.
 - [Observability](observability.md): protected metrics, traces, dashboard and local smoke.
 - [Deployment templates](deployment.md): local production check and deployment prerequisites.
+- [Video demo](demo/README.md): recorded local run with Newman, Jaeger, Grafana, Prometheus and RabbitMQ.
 - [ADR index](adr/README.md): accepted architecture decisions.
 - [API auth context rule](rules/api-auth-context.md): identity and roles come only from verified access tokens.
 - [Validation rule](rules/refactor-and-validation.md): local-only quality and release gates.
