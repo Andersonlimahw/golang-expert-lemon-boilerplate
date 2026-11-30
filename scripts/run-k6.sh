@@ -67,7 +67,8 @@ for scenario in scenario-01-create.js scenario-02-idempotency-race.js scenario-0
   index=$((index + 1))
   project="golang-payments-k6-${index}-$$"
   port=$((18130 + index))
-  work="$(rtk proxy mktemp -d .local/k6-work/run.XXXXXX)"
+  # Docker bind mounts need an absolute source path.
+  work="$PWD/$(rtk proxy mktemp -d .local/k6-work/run.XXXXXX)"
   compose=("${COMPOSE[@]}" -p "$project" -f deploy/compose.yaml)
   export PAYMENTS_HOST_PORT="$port"
   echo "== k6 ${scenario}; project=${project}; API host port=${port}; image=${k6_image} =="

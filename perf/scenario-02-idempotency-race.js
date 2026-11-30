@@ -14,6 +14,10 @@ export const options = {
   },
 };
 
+// 409 is the expected answer while another request holds the same key; the
+// checks below still require every VU to end with the single 201.
+http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }, 409));
+
 export function setup() {
   return createUsers(1, 'idempotency');
 }

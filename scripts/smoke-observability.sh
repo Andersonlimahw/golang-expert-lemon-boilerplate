@@ -96,7 +96,8 @@ check "Prometheus authenticated scrape" true "$prometheus_up"
 
 trace_seen=false
 for _ in $(seq 1 20); do
-  services="$(rtk proxy curl -s 'http://127.0.0.1:16686/api/services' || true)"
+  # Jaeger 2.x removed the legacy /api/services route; use the api_v3 query API.
+  services="$(rtk proxy curl -s 'http://127.0.0.1:16686/api/v3/services' || true)"
   if [[ "$services" == *payments-platform* ]]; then
     trace_seen=true
     break

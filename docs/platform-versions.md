@@ -34,7 +34,7 @@ Do not infer support from a tag existing in a registry; retain the resolved patc
 | PostgreSQL image | `postgres:16.16-alpine` | Compose and Testcontainers; manifest resolved from Docker Hub on 2026-11-29. |
 | Redis image | `redis:7.4.7-alpine` | Compose and Testcontainers (`internal/shared/testinfra`); manifest resolved from Docker Hub on 2026-11-29. |
 | RabbitMQ image (local) | `rabbitmq:3.13.7-management-alpine` | Compose compatibility line; manifest resolved from Docker Hub on 2026-11-29. |
-| Build/runtime images | `golang:1.27.4-alpine`, `alpine:3.23.0` | `deploy/Dockerfile`; manifests resolved from Docker Hub on 2026-11-29. |
+| Build/runtime images | `golang:1.27.4-alpine`, `alpine:3.24.1` | `deploy/Dockerfile`; manifests resolved from Docker Hub on 2026-11-29. |
 | golangci-lint | `v2.15.0` | Pinned Go install in `scripts/install-local-tools.sh`; [official release](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0). |
 | govulncheck | `v1.10.0` | Pinned Go install; run with the Go 1.27.4 toolchain first on `PATH` (older releases panic on Go 1.27 types); [official release](https://github.com/golang/vuln/releases/tag/v1.10.0). |
 | kubeconform | `v0.8.0` | Pinned Go install; [official release](https://github.com/yannh/kubeconform/releases/tag/v0.8.0). |

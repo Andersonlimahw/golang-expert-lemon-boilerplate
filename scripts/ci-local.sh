@@ -3,7 +3,7 @@
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
-rtk proxy mkdir -p .local/ci
+rtk proxy mkdir -p .local/ci .local/trivy-cache
 log_dir="$PWD/.local/ci"
 evidence="$log_dir/evidence.txt"
 printf 'local gate started %s\n' "$(rtk proxy date -u +%Y-%m-%dT%H:%M:%SZ)" > "$evidence"
