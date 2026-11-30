@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/application"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
@@ -54,12 +55,38 @@ type userResponse struct {
 }
 
 // RegisterRoutes mounts the public auth surface.
-func RegisterRoutes(router gin.IRouter, handlers *Handlers) {
+func RegisterRoutes(router gin.IRouter, handlers *Handlers, verifiers ...sharedweb.TokenVerifier) {
+	if len(verifiers) > 1 {
+		panic("identity/web: at most one token verifier is allowed")
+	}
 	auth := router.Group("/api/v1/auth")
 	auth.POST("/register", handlers.register)
 	auth.POST("/login", handlers.login)
 	auth.POST("/refresh", handlers.refresh)
 	auth.POST("/logout", handlers.logout)
+	if len(verifiers) == 1 && verifiers[0] != nil {
+		users := router.Group("/api/v1/users")
+		users.Use(sharedweb.RequireBearer(verifiers[0]))
+		users.DELETE("/:userId", handlers.eraseUser)
+	}
+}
+
+func (h *Handlers) eraseUser(c *gin.Context) {
+	userID, err := uuid.Parse(c.Param("userId"))
+	if err != nil || userID == uuid.Nil {
+		sharedweb.Abort(c, http.StatusBadRequest, "Bad Request", "User id must be a UUID.")
+		return
+	}
+	principal, ok := sharedweb.PrincipalFrom(c)
+	if !ok {
+		sharedweb.Abort(c, http.StatusUnauthorized, "Unauthorized", "Full authentication is required to access this resource.")
+		return
+	}
+	if err := h.service.EraseUser(c.Request.Context(), userID.String(), principal.UserID, principal.HasRole("ADMIN")); err != nil {
+		sharedweb.AbortProblem(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 // Request DTOs are validated before any quota is consumed, matching the

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	identitydomain "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
 	notificationpostgres "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/notifications/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/fraud"
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
@@ -20,6 +21,7 @@ import (
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/eventstore"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/id"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/resilience"
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 	"github.com/gin-gonic/gin"
@@ -43,10 +45,15 @@ func newPaymentsModule(
 	redisClient *redis.Client,
 	verifier sharedweb.TokenVerifier,
 	getenv func(string) string,
+	store *eventstore.Store,
+	writeLimiter *ratelimit.Limiter,
 ) (*paymentsModule, error) {
-	store, err := newEventStore()
-	if err != nil {
-		return nil, err
+	if store == nil {
+		var err error
+		store, err = newEventStore()
+		if err != nil {
+			return nil, err
+		}
 	}
 	repository := paypg.NewRepository(pool, store)
 	queries := paypg.NewQueries(pool)
@@ -94,6 +101,9 @@ func newPaymentsModule(
 	if err != nil {
 		return nil, err
 	}
+	if writeLimiter == nil {
+		writeLimiter = ratelimit.New(redisClient, limit)
+	}
 	create := application.NewCreatePayment(application.CreatePaymentDeps{
 		Payments: repository, Tx: transactor, Screening: fraudClient, Idempotency: idempotency,
 		Clock: clock, IDs: paymentIDs{},
@@ -101,7 +111,7 @@ func newPaymentsModule(
 	lifecycle := application.LifecycleDeps{Payments: repository, Clock: clock}
 	handlers := paymentsweb.NewHandlers(
 		verifier,
-		ratelimit.New(redisClient, limit),
+		writeLimiter,
 		create,
 		application.NewOpenProviderIntent(repository, provider, clock),
 		application.NewGetPayment(queries),
@@ -127,15 +137,25 @@ func (m *paymentsModule) Mount(router gin.IRouter) {
 	paymentsweb.RegisterWebhookRoutes(router, m.webhookHandlers)
 }
 
-func newEventStore() (*eventstore.Store, error) {
+func newEventStore(protectors ...*privacy.Protector) (*eventstore.Store, error) {
 	registry := eventstore.NewRegistry()
+	for _, eventType := range []string{
+		identitydomain.EventUserRegistered, identitydomain.EventUserDisabled,
+		identitydomain.EventFamilyStarted, identitydomain.EventTokenRotated,
+		identitydomain.EventTokenRevoked, identitydomain.EventFamilyRevoked,
+		identitydomain.EventAnonymizationAsked,
+	} {
+		if err := registry.Register(eventType, 1); err != nil {
+			return nil, fmt.Errorf("identity: register event schema: %w", err)
+		}
+	}
 	if err := paypg.RegisterEvents(registry); err != nil {
 		return nil, fmt.Errorf("payments: register event schemas: %w", err)
 	}
 	if err := notificationpostgres.RegisterEvents(registry); err != nil {
 		return nil, err
 	}
-	return eventstore.New(registry), nil
+	return eventstore.New(registry, protectors...), nil
 }
 
 const localStripeWebhookSecret = "whsec_local_dev"

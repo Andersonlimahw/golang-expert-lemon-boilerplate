@@ -71,6 +71,20 @@ func (l *Limiter) Allow(ctx context.Context, userID string) (allowed bool, retry
 	return l.allowLocal(key)
 }
 
+// ForgetUser clears the persisted and local write quota after committed user
+// erasure. It remains safe to call on every idempotent DELETE retry.
+func (l *Limiter) ForgetUser(ctx context.Context, userID string) error {
+	key := keyPrefix + userID
+	var err error
+	if l.client != nil {
+		err = l.client.Del(ctx, key).Err()
+	}
+	l.mu.Lock()
+	delete(l.fallback, key)
+	l.mu.Unlock()
+	return err
+}
+
 func (l *Limiter) allowLocal(key string) (bool, int) {
 	now := time.Now()
 	l.mu.Lock()

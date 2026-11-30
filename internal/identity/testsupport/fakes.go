@@ -70,6 +70,25 @@ func (m *MemoryUsers) FindByID(_ context.Context, userID string) (*domain.User, 
 	return nil, application.ErrUserNotFound
 }
 
+func (m *MemoryUsers) Anonymize(_ context.Context, userID, _ string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for email, user := range m.byEmail {
+		if user.ID != userID {
+			continue
+		}
+		delete(m.byEmail, email)
+		user.Email = "redacted-" + userID + "@deleted.lgpd"
+		user.DisplayName = "[REDACTED]"
+		user.Enabled = false
+		user.UpdatedAt = now.UTC()
+		m.byEmail[user.Email] = user
+		delete(m.passwords, userID)
+		return nil
+	}
+	return application.ErrUserNotFound
+}
+
 // MemoryFamilies is an in-memory FamilyRepository with the same rotation
 // semantics as the durable adapter.
 type MemoryFamilies struct {
@@ -189,3 +208,5 @@ func (l *Limiter) AllowAccount(_ context.Context, email string) bool {
 	l.accounts[email]++
 	return l.accounts[email] <= l.acctLimit
 }
+
+func (l *Limiter) ForgetAccount(_ context.Context, _ string) {}

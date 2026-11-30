@@ -27,6 +27,8 @@ type UserRepository interface {
 	FindByEmail(ctx context.Context, normalizedEmail string) (*domain.User, string, error)
 	// FindByID returns the user, or ErrUserNotFound.
 	FindByID(ctx context.Context, id string) (*domain.User, error)
+	// Anonymize erases personal data in one transaction and is idempotent.
+	Anonymize(ctx context.Context, id, requestedBy string, now time.Time) error
 }
 
 // FamilyRepository stores refresh families with durable reuse detection.
@@ -61,6 +63,13 @@ type TokenIssuer interface {
 type RateLimiter interface {
 	AllowIP(ctx context.Context, clientIP string) bool
 	AllowAccount(ctx context.Context, email string) bool
+	ForgetAccount(ctx context.Context, email string)
+}
+
+// UserErasureEffects evicts user-scoped caches and quotas after the durable
+// erasure transaction commits. Implementations must be safe to retry.
+type UserErasureEffects interface {
+	AfterUserErasure(ctx context.Context, userID string) error
 }
 
 // Tokens is the login/refresh response body.
@@ -78,6 +87,7 @@ type Service struct {
 	hasher          PasswordHasher
 	issuer          TokenIssuer
 	limiter         RateLimiter
+	erasureEffects  UserErasureEffects
 	accessTokenTTL  time.Duration
 	refreshTokenTTL time.Duration
 	dummyHash       string
@@ -93,6 +103,7 @@ type Options struct {
 	Hasher          PasswordHasher
 	Issuer          TokenIssuer
 	Limiter         RateLimiter
+	ErasureEffects  UserErasureEffects
 	AccessTokenTTL  time.Duration
 	RefreshTokenTTL time.Duration
 	// DummyHash is a valid hash of a random secret. Login verifies it when the
@@ -119,6 +130,7 @@ func NewService(options Options) *Service {
 		hasher:          options.Hasher,
 		issuer:          options.Issuer,
 		limiter:         options.Limiter,
+		erasureEffects:  options.ErasureEffects,
 		accessTokenTTL:  options.AccessTokenTTL,
 		refreshTokenTTL: options.RefreshTokenTTL,
 		dummyHash:       options.DummyHash,

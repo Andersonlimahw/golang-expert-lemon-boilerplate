@@ -1,7 +1,9 @@
 package web_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/application"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/testsupport"
 	identityweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/web"
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
@@ -20,15 +24,27 @@ import (
 type harness struct {
 	router  *gin.Engine
 	limiter *testsupport.Limiter
+	users   *testsupport.MemoryUsers
 }
 
-func newHarness(t *testing.T) *harness {
+type tokenVerifier map[string]sharedweb.Principal
+
+func (v tokenVerifier) VerifyAccessToken(token string) (sharedweb.Principal, error) {
+	principal, ok := v[token]
+	if !ok {
+		return sharedweb.Principal{}, errors.New("invalid test token")
+	}
+	return principal, nil
+}
+
+func newHarness(t *testing.T, verifiers ...sharedweb.TokenVerifier) *harness {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	limiter := testsupport.NewLimiter(20, 15)
+	users := testsupport.NewMemoryUsers()
 	counter := 0
 	service := application.NewService(application.Options{
-		Users:           testsupport.NewMemoryUsers(),
+		Users:           users,
 		Families:        testsupport.NewMemoryFamilies(),
 		Hasher:          testsupport.Hasher{},
 		Issuer:          testsupport.Issuer{},
@@ -48,8 +64,8 @@ func newHarness(t *testing.T) *harness {
 	})
 	router := gin.New()
 	router.Use(sharedweb.Correlation())
-	identityweb.RegisterRoutes(router, identityweb.NewHandlers(service, nil))
-	return &harness{router: router, limiter: limiter}
+	identityweb.RegisterRoutes(router, identityweb.NewHandlers(service, nil), verifiers...)
+	return &harness{router: router, limiter: limiter, users: users}
 }
 
 func (h *harness) do(t *testing.T, method, path, body string) *httptest.ResponseRecorder {
@@ -121,6 +137,57 @@ func TestRegisterValidationAndConflict(t *testing.T) {
 		`{"email":"user@example.com","password":"password123","displayName":"Ada"}`)
 	if duplicate.Code != http.StatusConflict {
 		t.Fatalf("duplicate status = %d", duplicate.Code)
+	}
+}
+
+func TestDeleteUserRequiresBearerAndEnforcesOwnerOrAdmin(t *testing.T) {
+	verifier := tokenVerifier{}
+	h := newHarness(t, verifier)
+	user, err := domain.Create(uuid.NewString(), "erase@example.com", "Ada Lovelace", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.users.Create(context.Background(), user, "test-hash"); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/users/" + user.ID
+	verifier["owner"] = sharedweb.Principal{UserID: user.ID, Roles: []string{"USER"}}
+	verifier["other"] = sharedweb.Principal{UserID: uuid.NewString(), Roles: []string{"USER"}}
+	verifier["admin"] = sharedweb.Principal{UserID: uuid.NewString(), Roles: []string{"ADMIN"}}
+
+	request := func(token string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		recorder := httptest.NewRecorder()
+		h.router.ServeHTTP(recorder, req)
+		return recorder
+	}
+	if got := request("").Code; got != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated DELETE status=%d, want 401", got)
+	}
+	if got := request("other").Code; got != http.StatusForbidden {
+		t.Fatalf("other-user DELETE status=%d, want 403", got)
+	}
+	if got := request("owner").Code; got != http.StatusNoContent {
+		t.Fatalf("owner DELETE status=%d, want 204", got)
+	}
+	if got := request("owner").Code; got != http.StatusNoContent {
+		t.Fatalf("repeated owner DELETE status=%d, want 204", got)
+	}
+	if got := request("admin").Code; got != http.StatusNoContent {
+		t.Fatalf("admin DELETE status=%d, want 204", got)
+	}
+
+	missing := "/api/v1/users/" + uuid.NewString()
+	req := httptest.NewRequest(http.MethodDelete, missing, nil)
+	req.Header.Set("Authorization", "Bearer owner")
+	recorder := httptest.NewRecorder()
+	h.router.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("unknown-user DELETE status=%d, want 404", recorder.Code)
 	}
 }
 

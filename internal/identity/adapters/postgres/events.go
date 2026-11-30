@@ -15,6 +15,7 @@ import (
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/id"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
 )
 
 // ErrStreamVersionConflict reports that another writer appended to the stream
@@ -26,6 +27,10 @@ var ErrStreamVersionConflict = errors.New("postgres: event stream version confli
 // (stream_type, stream_id, stream_version) constraint is the final guard for
 // writers that pass the check concurrently.
 func appendEvents(ctx context.Context, tx pgx.Tx, streamType, streamID string, expectedVersion int64, events []domain.Event) error {
+	return appendEventsProtected(ctx, tx, streamType, streamID, expectedVersion, events, nil)
+}
+
+func appendEventsProtected(ctx context.Context, tx pgx.Tx, streamType, streamID string, expectedVersion int64, events []domain.Event, protector *privacy.Protector) error {
 	if len(events) == 0 {
 		return nil
 	}
@@ -52,6 +57,12 @@ func appendEvents(ctx context.Context, tx pgx.Tx, streamType, streamID string, e
 		payload, err := json.Marshal(event.Data)
 		if err != nil {
 			return fmt.Errorf("postgres: encode event %s: %w", event.Name, err)
+		}
+		if protector != nil {
+			payload, err = protector.Protect(ctx, tx, event.Name, payload)
+			if err != nil {
+				return fmt.Errorf("postgres: protect event %s: %w", event.Name, err)
+			}
 		}
 		occurredAt := event.OccurredAt
 		if occurredAt.IsZero() {

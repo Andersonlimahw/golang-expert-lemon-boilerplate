@@ -93,7 +93,7 @@ func (s *Store) ReadAllAfter(ctx context.Context, db postgres.DBTX, after int64,
 	if err != nil {
 		return nil, fmt.Errorf("eventstore: read all after %d: %w", after, err)
 	}
-	return s.collect(rows)
+	return s.collect(ctx, db, rows)
 }
 
 // Tailer feeds one projection: it keeps a fence across calls until the

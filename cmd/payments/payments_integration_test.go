@@ -24,10 +24,17 @@ import (
 type paymentsWireMock struct{ BaseURL string }
 
 func newPaymentsTestAPI(t *testing.T, requestedLimit ...string) (*api, *pgxpool.Pool, *paymentsWireMock, *config.Config) {
+	return newPaymentsTestAPIWithFraudURL(t, "", requestedLimit...)
+}
+
+func newPaymentsTestAPIWithFraudURL(t *testing.T, fraudURL string, requestedLimit ...string) (*api, *pgxpool.Pool, *paymentsWireMock, *config.Config) {
 	t.Helper()
 	pool := testinfra.Postgres(t)
 	redisURL := testinfra.RedisURL(t)
 	providers := startPaymentsWireMock(t)
+	if fraudURL == "" {
+		fraudURL = providers.BaseURL
+	}
 	privatePEM, publicPEM, err := jwt.GenerateKeyPair(2048)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +46,7 @@ func newPaymentsTestAPI(t *testing.T, requestedLimit ...string) (*api, *pgxpool.
 	values := map[string]string{
 		"REDIS_URL": redisURL, "JWT_KEY_ID": "payments-jwt-key-test",
 		"JWT_PRIVATE_KEY": privatePEM, "JWT_PUBLIC_KEY": publicPEM,
-		"FRAUD_SCREENING_BASE_URL": providers.BaseURL, "STRIPE_BASE_URL": providers.BaseURL,
+		"FRAUD_SCREENING_BASE_URL": fraudURL, "STRIPE_BASE_URL": providers.BaseURL,
 		"STRIPE_WEBHOOK_SECRET":               "whsec_payments_test",
 		"PAYMENT_WRITE_RATE_LIMIT_PER_MINUTE": rateLimit,
 	}
@@ -48,12 +55,12 @@ func newPaymentsTestAPI(t *testing.T, requestedLimit ...string) (*api, *pgxpool.
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := newIdentityModule(context.Background(), pool, cfg)
+	identity, err := newIdentityModule(context.Background(), pool, cfg, getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(identity.Close)
-	payments, err := newPaymentsModule(pool, identity.redis, identity.Verifier, getenv)
+	payments, err := newPaymentsModule(pool, identity.redis, identity.Verifier, getenv, nil, identity.writeLimiter)
 	if err != nil {
 		t.Fatal(err)
 	}

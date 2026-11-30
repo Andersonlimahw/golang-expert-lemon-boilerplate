@@ -72,6 +72,25 @@ func (l *Limiter) AllowAccount(ctx context.Context, email string) bool {
 	return l.acquire(ctx, "ratelimit:auth:account:"+hex.EncodeToString(sum[:]), l.accountLimit)
 }
 
+// ForgetAccount invalidates the account-specific quota after committed
+// erasure; the input is hashed before it becomes a Redis key.
+func (l *Limiter) ForgetAccount(ctx context.Context, email string) {
+	normalized := strings.ToLower(strings.TrimSpace(email))
+	if normalized == "" {
+		return
+	}
+	sum := sha256.Sum256([]byte(normalized))
+	key := "ratelimit:auth:account:" + hex.EncodeToString(sum[:])
+	if l.client != nil {
+		if err := l.client.Del(ctx, key).Err(); err != nil {
+			slog.Warn("redis unavailable while clearing erased account quota", "err", err)
+		}
+	}
+	l.mu.Lock()
+	delete(l.fallback, key)
+	l.mu.Unlock()
+}
+
 func (l *Limiter) acquire(ctx context.Context, key string, limit int) bool {
 	if l.client != nil {
 		count, err := incrementWithTTL.Run(ctx, l.client, []string{key}, window.Milliseconds()).Int64()

@@ -41,6 +41,11 @@ post() {
     -H 'Content-Type: application/json' --data-binary "$2" || true
 }
 
+delete_user() {
+  curl -s -o "$body" -D "$headers" -w '%{http_code}' -X DELETE "${base}/api/v1/users/$1" \
+    -H "Authorization: Bearer $2" || true
+}
+
 # JSON bodies are built with printf: an inline "{..,..}" inside "$(...)"
 # undergoes brace expansion in bash and silently splits the body.
 login_json() { printf '{"email":"%s","password":"%s"}' "$1" "$2"; }
@@ -99,7 +104,21 @@ bad_body="$(login_json "$email" "wrong-password")"
 check "bad credentials" 401 "$(post /api/v1/auth/login "$bad_body")"
 check "bad credentials content type" "application/problem+json; charset=utf-8" "$(header Content-Type)"
 
-# 9 quota-consuming calls so far; the 21st within the minute must be 429.
+# Prove the owner can erase the account and repeat the operation safely. The
+# access token remains usable for this idempotent retry, while refresh is denied.
+check "login before erasure" 200 "$(post /api/v1/auth/login "$login_body")"
+erasure_access="$(field accessToken)"
+erasure_refresh="$(field refreshToken)"
+if [ -z "$erasure_access" ] || [ -z "$erasure_refresh" ]; then
+  echo "FAIL erasure login returned tokens"
+  failures=$((failures + 1))
+fi
+check "owner delete" 204 "$(delete_user "$user_id" "$erasure_access")"
+check "repeat owner delete" 204 "$(delete_user "$user_id" "$erasure_access")"
+check "refresh after erasure" 401 "$(post /api/v1/auth/refresh "$(refresh_json "$erasure_refresh")")"
+
+# Prior auth scenarios consume 11 IP quota calls; the tenth loop request is
+# the 21st overall and must be rejected.
 limited=""
 for attempt in $(seq 1 15); do
   quota_body="$(login_json "quota-${attempt}-${RANDOM}@example.com" "wrong-password")"
@@ -110,7 +129,7 @@ for attempt in $(seq 1 15); do
   fi
 done
 check "IP rate limit" 429 "${code}"
-check "IP rate limit after 20 calls" 12 "${limited}"
+check "IP rate limit after 20 calls" 10 "${limited}"
 check "Retry-After" 60 "$(header Retry-After)"
 check "rate limit content type" "application/problem+json; charset=utf-8" "$(header Content-Type)"
 
