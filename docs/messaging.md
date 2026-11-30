@@ -28,7 +28,7 @@ The command takes an exclusive PostgreSQL advisory lock; serving processes take 
 
 ## Current limits
 
-Projection lag, queue depth, retries, and dead-letter counts do not yet have the final Prometheus/OpenTelemetry instrumentation. User-linked notification payloads are protected by per-user crypto-shredding. Payment detail cache, eviction after payment mutations, and bounded retention/cleanup remain pending; user-erasure cache invalidation already runs after commit. See the [parity matrix](paridade-java-go.md).
+Projection lag, queue depth, retries, and dead-letter counts do not yet have the final Prometheus/OpenTelemetry instrumentation. User-linked notification payloads are protected by per-user crypto-shredding. Payment detail cache eviction and bounded retention cleanup are implemented; user-erasure cleanup continues to invalidate the same Redis keys after commit. See the [parity matrix](paridade-java-go.md).
 
 ## Eval
 

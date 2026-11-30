@@ -55,7 +55,7 @@ func newHarness(t *testing.T) *harness {
 	h.review = application.NewReviewPayment(lifecycle)
 	h.confirm = application.NewConfirmPayment(lifecycle)
 	h.cancel = application.NewCancelPayment(lifecycle)
-	h.get = application.NewGetPayment(h.payments)
+	h.get = application.NewGetPayment(h.payments, nil)
 	h.listMine = application.NewListMyPayments(h.payments)
 	h.listReview = application.NewListUnderReview(h.payments)
 	return h

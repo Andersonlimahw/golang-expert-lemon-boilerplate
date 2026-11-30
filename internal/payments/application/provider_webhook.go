@@ -65,6 +65,7 @@ type WebhookEventStore interface {
 
 type WebhookProcessDeps struct {
 	Payments PaymentRepository
+	Cache    PaymentCache
 	Events   WebhookEventStore
 	Registry WebhookRegistry
 	Tx       Transactor
@@ -151,6 +152,7 @@ func (uc *ProcessProviderWebhook) Execute(ctx context.Context, command WebhookCo
 	}
 	if committed != nil {
 		committed.MarkCommitted()
+		invalidatePaymentCache(ctx, uc.deps.Cache, committed.ID())
 	}
 	return result, nil
 }

@@ -215,7 +215,7 @@ func TestConstructorsRequireDependencies(t *testing.T) {
 		"review":     func() { application.NewReviewPayment(application.LifecycleDeps{}) },
 		"confirm":    func() { application.NewConfirmPayment(application.LifecycleDeps{}) },
 		"cancel":     func() { application.NewCancelPayment(application.LifecycleDeps{Payments: testsupport.NewPayments()}) },
-		"get":        func() { application.NewGetPayment(nil) },
+		"get":        func() { application.NewGetPayment(nil, nil) },
 		"listMine":   func() { application.NewListMyPayments(nil) },
 		"listReview": func() { application.NewListUnderReview(nil) },
 	}

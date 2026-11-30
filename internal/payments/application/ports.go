@@ -31,6 +31,15 @@ type PaymentQueries interface {
 	ListByStatus(ctx context.Context, status domain.Status, page PageRequest) ([]PaymentView, int64, error)
 }
 
+// PaymentCache is the optional read-through cache for payment details. Redis
+// failures are handled as misses by the application layer; the database
+// remains the source of truth.
+type PaymentCache interface {
+	Get(ctx context.Context, id domain.PaymentID) (PaymentView, bool, error)
+	Put(ctx context.Context, view PaymentView) error
+	Invalidate(ctx context.Context, id domain.PaymentID) error
+}
+
 // Transactor runs fn in one database transaction; adapters called with the
 // ctx passed to fn join it. Returning an error rolls everything back. Never
 // call fraud screening or a PSP inside fn.

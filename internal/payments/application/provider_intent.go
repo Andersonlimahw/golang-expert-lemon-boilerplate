@@ -13,14 +13,15 @@ type OpenProviderIntent struct {
 	payments PaymentRepository
 	provider PaymentProvider
 	clock    Clock
+	cache    PaymentCache
 }
 
-// NewOpenProviderIntent wires the post-commit provider call.
-func NewOpenProviderIntent(payments PaymentRepository, provider PaymentProvider, clock Clock) *OpenProviderIntent {
+// NewOpenProviderIntent wires the post-commit provider call. cache may be nil.
+func NewOpenProviderIntent(payments PaymentRepository, provider PaymentProvider, clock Clock, cache PaymentCache) *OpenProviderIntent {
 	if payments == nil || provider == nil || clock == nil {
 		panic("payments: OpenProviderIntent requires every dependency")
 	}
-	return &OpenProviderIntent{payments: payments, provider: provider, clock: clock}
+	return &OpenProviderIntent{payments: payments, provider: provider, clock: clock, cache: cache}
 }
 
 // Execute opens and records an intent for the committed payment. The provider
@@ -53,5 +54,6 @@ func (uc *OpenProviderIntent) Execute(ctx context.Context, id domain.PaymentID) 
 		return err
 	}
 	payment.MarkCommitted()
+	invalidatePaymentCache(ctx, uc.cache, id)
 	return nil
 }
