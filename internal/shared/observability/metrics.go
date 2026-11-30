@@ -151,9 +151,9 @@ func (c *OperationalCollector) collectDatabase(ctx context.Context, ch chan<- pr
 	var lagSeconds, publishLagSeconds float64
 	err := c.pool.QueryRow(ctx, `
 		SELECT
-			COUNT(*) FILTER (WHERE attempts < $1),
-			COUNT(*) FILTER (WHERE attempts >= $1),
-			COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(occurred_at) FILTER (WHERE attempts < $1))), 0)::float8,
+			COUNT(*) FILTER (WHERE published_at IS NULL AND attempts < $1),
+			COUNT(*) FILTER (WHERE published_at IS NULL AND attempts >= $1),
+			COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(occurred_at) FILTER (WHERE published_at IS NULL AND attempts < $1))), 0)::float8,
 			COALESCE(MAX(EXTRACT(EPOCH FROM (published_at - occurred_at))) FILTER (WHERE published_at >= NOW() - INTERVAL '1 hour'), 0)::float8
 		FROM outbox_events`, ParkedAttempts).Scan(&pending, &parked, &lagSeconds, &publishLagSeconds)
 	if err != nil {
