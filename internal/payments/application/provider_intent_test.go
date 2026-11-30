@@ -31,7 +31,7 @@ func TestOpenProviderIntentCallsProviderAfterPaymentCommitAndRecordsReference(t 
 		}
 		return application.ProviderIntent{Provider: "test", Reference: "intent-123"}, nil
 	})
-	uc := application.NewOpenProviderIntent(h.payments, provider, h.clock)
+	uc := application.NewOpenProviderIntent(h.payments, provider, h.clock, nil)
 	if err := uc.Execute(context.Background(), view.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestOpenProviderIntentReturnsProviderFailureWithoutMutation(t *testing.T) {
 	want := errors.New("provider unavailable")
 	uc := application.NewOpenProviderIntent(h.payments, providerFunc(func(context.Context, application.ProviderIntentRequest) (application.ProviderIntent, error) {
 		return application.ProviderIntent{}, want
-	}), h.clock)
+	}), h.clock, nil)
 	if err := uc.Execute(context.Background(), view.ID); !errors.Is(err, want) {
 		t.Fatalf("provider error = %v, want %v", err, want)
 	}

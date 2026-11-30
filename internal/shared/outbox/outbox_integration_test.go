@@ -3,6 +3,7 @@ package outbox_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -380,30 +381,45 @@ func TestRetentionCleanupIsBoundedIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	userID, familyID := uuid.New(), uuid.New()
+	insertRefreshToken := func(expiresAt time.Time, suffix int) {
+		if _, err := f.pool.Exec(f.ctx, `
+			INSERT INTO refresh_tokens (id, user_id, token_hash, family_id, is_revoked, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			uuid.New(), userID, fmt.Sprintf("%064x", suffix), familyID, suffix == 9, expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 7 {
+		insertRefreshToken(now.Add(-15*24*time.Hour), i+1)
+	}
+	insertRefreshToken(now.Add(-time.Hour), 8) // expired recently; retain for replay detection
+	insertRefreshToken(now.Add(time.Hour), 9)  // revoked but not expired; retain for replay detection
 
 	cfg := outbox.RetentionConfig{BatchSize: 3, MaxBatches: 2}
 	first, err := outbox.PurgeAged(f.ctx, f.pool, now, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.PublishedOutboxDeleted != 6 || first.ProcessedEventsDeleted != 5 {
-		t.Fatalf("first sweep = %+v, want 6 outbox (2 batches of 3) and 5 processed", first)
+	if first.PublishedOutboxDeleted != 6 || first.ProcessedEventsDeleted != 5 || first.ExpiredRefreshTokensDeleted != 6 {
+		t.Fatalf("first sweep = %+v, want 6 outbox, 5 processed, 6 expired tokens", first)
 	}
 	second, err := outbox.PurgeAged(f.ctx, f.pool, now, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.PublishedOutboxDeleted != 1 || second.ProcessedEventsDeleted != 0 {
-		t.Fatalf("second sweep = %+v, want the remaining 1 outbox row", second)
+	if second.PublishedOutboxDeleted != 1 || second.ProcessedEventsDeleted != 0 || second.ExpiredRefreshTokensDeleted != 1 {
+		t.Fatalf("second sweep = %+v, want 1 remaining outbox row and expired token", second)
 	}
-	var unpublished, publishedLeft, processedLeft int
+	var unpublished, publishedLeft, processedLeft, refreshTokensLeft int
 	if err := f.pool.QueryRow(f.ctx, `
 		SELECT count(*) FILTER (WHERE published_at IS NULL), count(*) FILTER (WHERE published_at IS NOT NULL),
-		       (SELECT count(*) FROM processed_events)
-		FROM outbox_events`).Scan(&unpublished, &publishedLeft, &processedLeft); err != nil {
+		       (SELECT count(*) FROM processed_events),
+		       (SELECT count(*) FROM refresh_tokens)
+		FROM outbox_events`).Scan(&unpublished, &publishedLeft, &processedLeft, &refreshTokensLeft); err != nil {
 		t.Fatal(err)
 	}
-	if unpublished != 2 || publishedLeft != 1 || processedLeft != 1 {
-		t.Fatalf("left unpublished=%d published=%d processed=%d, want 2/1/1", unpublished, publishedLeft, processedLeft)
+	if unpublished != 2 || publishedLeft != 1 || processedLeft != 1 || refreshTokensLeft != 2 {
+		t.Fatalf("left unpublished=%d published=%d processed=%d refresh_tokens=%d, want 2/1/1/2", unpublished, publishedLeft, processedLeft, refreshTokensLeft)
 	}
 }

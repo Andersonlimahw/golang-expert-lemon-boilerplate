@@ -9,6 +9,7 @@ import (
 
 	identitydomain "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/domain"
 	notificationpostgres "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/notifications/adapters/postgres"
+	paymentcache "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/cache"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/fraud"
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/ratelimit"
@@ -60,6 +61,18 @@ func newPaymentsModule(
 	idempotency := paypg.NewIdempotencyStore(pool, 0, 0)
 	transactor := postgres.NewTransactor(pool)
 	clock := paymentsClock{}
+	cacheTTL, err := paymentCacheTTL(getenv)
+	if err != nil {
+		return nil, err
+	}
+	var paymentCache application.PaymentCache
+	if redisClient != nil {
+		cacheAdapter, err := paymentcache.NewRedisPaymentCache(redisClient, cacheTTL, slog.Default())
+		if err != nil {
+			return nil, err
+		}
+		paymentCache = cacheAdapter
+	}
 
 	profile, err := resilience.ConfigFromEnv(getenv)
 	if err != nil {
@@ -108,13 +121,13 @@ func newPaymentsModule(
 		Payments: repository, Tx: transactor, Screening: fraudClient, Idempotency: idempotency,
 		Clock: clock, IDs: paymentIDs{},
 	})
-	lifecycle := application.LifecycleDeps{Payments: repository, Clock: clock}
+	lifecycle := application.LifecycleDeps{Payments: repository, Clock: clock, Cache: paymentCache}
 	handlers := paymentsweb.NewHandlers(
 		verifier,
 		writeLimiter,
 		create,
-		application.NewOpenProviderIntent(repository, provider, clock),
-		application.NewGetPayment(queries),
+		application.NewOpenProviderIntent(repository, provider, clock, paymentCache),
+		application.NewGetPayment(queries, paymentCache),
 		application.NewListMyPayments(queries),
 		application.NewListUnderReview(queries),
 		application.NewReviewPayment(lifecycle),
@@ -123,7 +136,7 @@ func newPaymentsModule(
 	)
 	historyHandlers := paymentsweb.NewHistoryHandlers(verifier, application.NewGetPaymentHistory(queries))
 	processWebhook := application.NewProcessProviderWebhook(application.WebhookProcessDeps{
-		Payments: repository, Events: paypg.NewProviderEventStore(), Registry: webhookRegistry, Tx: transactor, Clock: clock,
+		Payments: repository, Cache: paymentCache, Events: paypg.NewProviderEventStore(), Registry: webhookRegistry, Tx: transactor, Clock: clock,
 	})
 	return &paymentsModule{
 		handlers: handlers, historyHandlers: historyHandlers,
@@ -196,4 +209,20 @@ func paymentWriteRateLimit(getenv func(string) string) (int, error) {
 		return 0, fmt.Errorf("PAYMENT_WRITE_RATE_LIMIT_PER_MINUTE must be a positive integer")
 	}
 	return limit, nil
+}
+
+func paymentCacheTTL(getenv func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv("PAYMENT_CACHE_TTL"))
+	if raw == "" {
+		return 10 * time.Minute, nil
+	}
+	value := raw
+	if strings.HasPrefix(value, "PT") {
+		value = strings.ToLower(strings.TrimPrefix(value, "PT"))
+	}
+	ttl, err := time.ParseDuration(value)
+	if err != nil || ttl <= 0 {
+		return 0, fmt.Errorf("PAYMENT_CACHE_TTL must be a positive Go duration such as 10m or ISO-8601 PT10M")
+	}
+	return ttl, nil
 }

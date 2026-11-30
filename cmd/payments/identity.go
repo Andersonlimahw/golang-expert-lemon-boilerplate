@@ -19,6 +19,7 @@ import (
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/adapters/ratelimit"
 	identityapp "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/application"
 	identityweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/identity/web"
+	paymentcache "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/cache"
 	paymentratelimit "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/ratelimit"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/id"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/privacy"
@@ -26,7 +27,7 @@ import (
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 )
 
-const paymentCacheKeyPrefix = "payment:cache:"
+const paymentCacheKeyPrefix = paymentcache.PaymentKeyPrefix
 
 // identityModule is the wired identity slice: auth routes plus the bearer
 // verifier that later modules use through sharedweb.RequireBearer.
@@ -146,7 +147,7 @@ func (e userErasureEffects) AfterUserErasure(ctx context.Context, userID string)
 			}
 			break
 		}
-		keys = append(keys, paymentCacheKeyPrefix+paymentID.String())
+		keys = append(keys, paymentcache.PaymentKeyPrefix+paymentID.String())
 		if len(keys) == cap(keys) {
 			delBatch()
 		}

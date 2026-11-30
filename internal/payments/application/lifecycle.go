@@ -11,6 +11,7 @@ import (
 type LifecycleDeps struct {
 	Payments PaymentRepository
 	Clock    Clock
+	Cache    PaymentCache
 }
 
 func (d LifecycleDeps) mustBeComplete(name string) {
@@ -47,7 +48,12 @@ func (uc *ReviewPayment) Execute(
 	if err := payment.Review(principal.UserID, parsed, now(uc.deps.Clock)); err != nil {
 		return PaymentView{}, err
 	}
-	return save(ctx, uc.deps.Payments, payment)
+	view, err := save(ctx, uc.deps.Payments, payment)
+	if err != nil {
+		return PaymentView{}, err
+	}
+	invalidatePaymentCache(ctx, uc.deps.Cache, id)
+	return view, nil
 }
 
 // ConfirmPayment lets the owner move PENDING to COMPLETED.
@@ -69,7 +75,12 @@ func (uc *ConfirmPayment) Execute(ctx context.Context, principal Principal, id d
 	if err := payment.Complete(now(uc.deps.Clock)); err != nil {
 		return PaymentView{}, err
 	}
-	return save(ctx, uc.deps.Payments, payment)
+	view, err := save(ctx, uc.deps.Payments, payment)
+	if err != nil {
+		return PaymentView{}, err
+	}
+	invalidatePaymentCache(ctx, uc.deps.Cache, id)
+	return view, nil
 }
 
 // CancelPayment lets the owner cancel a PENDING or UNDER_REVIEW payment.
@@ -96,7 +107,12 @@ func (uc *CancelPayment) Execute(
 	if err := payment.Cancel(reason, now(uc.deps.Clock)); err != nil {
 		return PaymentView{}, err
 	}
-	return save(ctx, uc.deps.Payments, payment)
+	view, err := save(ctx, uc.deps.Payments, payment)
+	if err != nil {
+		return PaymentView{}, err
+	}
+	invalidatePaymentCache(ctx, uc.deps.Cache, id)
+	return view, nil
 }
 
 // loadOwned applies the USER/ADMIN route gate and hides other users' payments

@@ -177,6 +177,38 @@ func TestPaymentsHTTPCreateReplayReadReviewAndDeclineIntegration(t *testing.T) {
 	if detail.code != http.StatusOK || detail.body["id"] != paymentID {
 		t.Fatalf("detail = %d %v", detail.code, detail.body)
 	}
+	cacheKey := paymentCacheKeyPrefix + paymentID
+	// The post-commit provider intent left an invalidation tombstone, so the
+	// first read is served by PostgreSQL without reinstalling a cache entry.
+	if tomb, err := a.module.redis.Get(context.Background(), cacheKey).Result(); err != nil || tomb != "" {
+		t.Fatalf("payment cache after provider intent = %q, %v; want tombstone", tomb, err)
+	}
+	a.module.redis.Del(context.Background(), cacheKey) // tombstone expiry
+	if again := a.call(http.MethodGet, "/api/v1/payments/"+paymentID, ownerIP, "", "Authorization", "Bearer "+owner); again.code != http.StatusOK {
+		t.Fatalf("detail after tombstone expiry = %d %v", again.code, again.body)
+	}
+	if cached, err := a.module.redis.Get(context.Background(), cacheKey).Bytes(); err != nil {
+		t.Fatalf("payment detail was not cached: %v", err)
+	} else {
+		var cacheBody map[string]any
+		if err := json.Unmarshal(cached, &cacheBody); err != nil || cacheBody["status"] != "PENDING" {
+			t.Fatalf("cached payment = %s, %v", cached, err)
+		}
+	}
+	if ttl := a.module.redis.TTL(context.Background(), cacheKey).Val(); ttl <= 0 || ttl > 10*time.Minute {
+		t.Fatalf("payment cache TTL = %s, want positive and at most 10m", ttl)
+	}
+	confirmed := a.call(http.MethodPost, "/api/v1/payments/"+paymentID+"/confirm", ownerIP, "", "Authorization", "Bearer "+owner)
+	if confirmed.code != http.StatusOK || confirmed.body["status"] != "COMPLETED" {
+		t.Fatalf("confirm = %d %v", confirmed.code, confirmed.body)
+	}
+	if tomb, err := a.module.redis.Get(context.Background(), cacheKey).Result(); err != nil || tomb != "" {
+		t.Fatalf("payment cache after confirm = %q, %v; want tombstone", tomb, err)
+	}
+	refreshed := a.call(http.MethodGet, "/api/v1/payments/"+paymentID, ownerIP, "", "Authorization", "Bearer "+owner)
+	if refreshed.code != http.StatusOK || refreshed.body["status"] != "COMPLETED" {
+		t.Fatalf("detail after cache invalidation = %d %v", refreshed.code, refreshed.body)
+	}
 	page := a.call(http.MethodGet, "/api/v1/payments?page=0&size=20", ownerIP, "", "Authorization", "Bearer "+owner)
 	if page.code != http.StatusOK || page.body["totalElements"] != float64(1) {
 		t.Fatalf("owner list = %d %v", page.code, page.body)

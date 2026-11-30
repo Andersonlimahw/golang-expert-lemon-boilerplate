@@ -27,6 +27,10 @@ func startBackgroundWorkers(ctx context.Context, pool *pgxpool.Pool, store *even
 	if err != nil {
 		return nil, err
 	}
+	retentionConfig, err := outbox.RuntimeConfigFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
 
 	var (
 		rabbitURL string
@@ -62,6 +66,7 @@ func startBackgroundWorkers(ctx context.Context, pool *pgxpool.Pool, store *even
 		}()
 	}
 	run("async-projections", func() error { return runner.Run(workerCtx, 250*time.Millisecond) })
+	run("retention-cleanup", func() error { return runRetentionCleanup(workerCtx, pool, retentionConfig) })
 	if relay != nil {
 		run("outbox-relay", func() error { return relay.Run(workerCtx, 250*time.Millisecond) })
 		run("notification-consumer", func() error { return runNotificationConsumer(workerCtx, cfg, notifications.consumer) })
@@ -85,6 +90,33 @@ func startBackgroundWorkers(ctx context.Context, pool *pgxpool.Pool, store *even
 		return stopErr
 	}
 	return stop, nil
+}
+
+func runRetentionCleanup(ctx context.Context, pool *pgxpool.Pool, cfg outbox.RuntimeConfig) error {
+	sweep := func() {
+		sweepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		result, err := outbox.PurgeAged(sweepCtx, pool, time.Now().UTC(), cfg.Cleanup)
+		if err != nil {
+			slog.WarnContext(sweepCtx, "retention cleanup failed; next interval will retry", "error", err)
+			return
+		}
+		if result.PublishedOutboxDeleted+result.ProcessedEventsDeleted+result.ExpiredRefreshTokensDeleted > 0 {
+			slog.InfoContext(sweepCtx, "retention cleanup completed", "published_outbox_deleted", result.PublishedOutboxDeleted,
+				"processed_events_deleted", result.ProcessedEventsDeleted, "expired_refresh_tokens_deleted", result.ExpiredRefreshTokensDeleted)
+		}
+	}
+	sweep()
+	ticker := time.NewTicker(cfg.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			sweep()
+		}
+	}
 }
 
 func runNotificationConsumer(ctx context.Context, cfg messaging.Config, consumer *messaging.Consumer) error {
