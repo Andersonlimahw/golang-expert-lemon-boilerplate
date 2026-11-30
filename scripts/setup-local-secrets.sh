@@ -10,6 +10,10 @@ if rtk proxy git ls-files --error-unmatch .env >/dev/null 2>&1; then
   echo "Refusing to write: .env is tracked by Git" >&2
   exit 1
 fi
+if rtk proxy git ls-files --error-unmatch .local/metrics-scrape-token >/dev/null 2>&1; then
+  echo "Refusing to write: metrics scrape token is tracked by Git" >&2
+  exit 1
+fi
 
 exclude="$(rtk proxy git rev-parse --git-path info/exclude)"
 if ! rtk proxy git check-ignore -q .env; then
@@ -19,7 +23,7 @@ import sys
 p = Path(sys.argv[1])
 p.parent.mkdir(parents=True, exist_ok=True)
 lines = p.read_text().splitlines() if p.exists() else []
-for entry in ("/.env", "/.env.local"):
+for entry in ("/.env", "/.env.local", "/.local/"):
     if entry not in lines:
         lines.append(entry)
 p.write_text("\n".join(lines) + "\n")
@@ -29,6 +33,21 @@ fi
 if [ ! -e .env ]; then
   rtk proxy cp .env.example .env
 fi
+
+rtk proxy mkdir -p .local
+if [ -e .local/metrics-scrape-token ]; then
+  rtk proxy python3 -c '
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+if not p.is_file() or len(p.read_text().strip()) < 32:
+    print(".local/metrics-scrape-token is invalid; preserving it", file=sys.stderr)
+    raise SystemExit(1)
+' .local/metrics-scrape-token
+else
+  rtk proxy openssl rand -hex 32 | rtk proxy tr -d '\n' > .local/metrics-scrape-token
+fi
+rtk proxy chmod 600 .local/metrics-scrape-token
 
 set +e
 rtk proxy python3 -c '

@@ -113,8 +113,15 @@ func (s *paymentsWireMock) Count(t *testing.T, pattern string) int {
 	if err != nil {
 		t.Fatalf("count WireMock requests: %v", err)
 	}
-	defer response.Body.Close()
-	body, _ := io.ReadAll(response.Body)
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close WireMock response body: %v", err)
+		}
+	}()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("read WireMock count response: %v", err)
+	}
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("WireMock request count = %d: %s", response.StatusCode, body)
 	}

@@ -9,7 +9,9 @@ func TestInMemoryQuotas(t *testing.T) {
 	limiter := New(nil, 2, 1)
 	ctx := context.Background()
 
-	if !limiter.AllowIP(ctx, "10.0.0.1") || !limiter.AllowIP(ctx, "10.0.0.1") {
+	first := limiter.AllowIP(ctx, "10.0.0.1")
+	second := limiter.AllowIP(ctx, "10.0.0.1")
+	if !first || !second {
 		t.Fatal("first two IP requests must pass")
 	}
 	if limiter.AllowIP(ctx, "10.0.0.1") {

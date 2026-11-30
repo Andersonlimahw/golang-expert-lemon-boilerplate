@@ -392,7 +392,11 @@ func TestIdentityHTTPIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := redis.NewClient(options)
-		defer client.Close()
+		t.Cleanup(func() {
+			if err := client.Close(); err != nil {
+				t.Errorf("close Redis client: %v", err)
+			}
+		})
 		keys, err := client.Exists(context.Background(), "ratelimit:auth:"+spoofed).Result()
 		if err != nil || keys != 1 {
 			t.Fatalf("forwarded-client bucket exists = %d, %v", keys, err)

@@ -1,0 +1,201 @@
+{
+  "info": {
+    "name": "Payments Platform local API smoke",
+    "description": "HTTP contract smoke for a disposable local Compose project. Uses synthetic data and never calls live payment gateways.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:18087" },
+    { "key": "email", "value": "" },
+    { "key": "password", "value": "local-newman-password-123" },
+    { "key": "userId", "value": "" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "paymentId", "value": "" },
+    { "key": "idempotencyKey", "value": "" },
+    { "key": "historyPoll", "value": "0" },
+    { "key": "notificationPoll", "value": "0" }
+  ],
+  "item": [
+    {
+      "name": "Register synthetic user",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('email', `newman-${Date.now()}-${Math.floor(Math.random() * 100000)}@example.test`);",
+              "pm.collectionVariables.set('idempotencyKey', `newman-payment-${Date.now()}-${Math.floor(Math.random() * 100000)}`);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('registration returns 201', () => pm.response.to.have.status(201));",
+              "const user = pm.response.json();",
+              "pm.test('registration returns a user id and USER role', () => { pm.expect(user.id).to.be.a('string'); pm.expect(user.roles).to.include('USER'); });",
+              "pm.collectionVariables.set('userId', user.id);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"displayName\": \"Newman Local Smoke\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/v1/auth/register"
+      }
+    },
+    {
+      "name": "Login",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('login returns 200', () => pm.response.to.have.status(200));",
+            "const tokens = pm.response.json();",
+            "pm.test('login returns bearer access and refresh tokens', () => { pm.expect(tokens.tokenType).to.eql('Bearer'); pm.expect(tokens.accessToken).to.be.a('string'); pm.expect(tokens.refreshToken).to.be.a('string'); });",
+            "pm.collectionVariables.set('accessToken', tokens.accessToken);",
+            "pm.collectionVariables.set('refreshToken', tokens.refreshToken);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/v1/auth/login"
+      }
+    },
+    {
+      "name": "Create payment",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('payment create returns 201', () => pm.response.to.have.status(201));",
+            "const payment = pm.response.json();",
+            "pm.test('payment response is pending', () => { pm.expect(payment.id).to.be.a('string'); pm.expect(payment.status).to.eql('PENDING'); });",
+            "pm.test('payment response includes Location', () => pm.expect(pm.response.headers.get('Location')).to.include(payment.id));",
+            "pm.collectionVariables.set('paymentId', payment.id);"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"amount\": 12.25,\n  \"currency\": \"USD\",\n  \"description\": \"synthetic Newman local smoke\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/v1/payments"
+      }
+    },
+    {
+      "name": "Replay idempotent payment",
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "pm.test('idempotent replay returns 201', () => pm.response.to.have.status(201));",
+            "pm.test('replay header is true', () => pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true'));",
+            "pm.test('replay returns the same payment id', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('paymentId')));"
+          ]
+        }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"amount\": 12.25,\n  \"currency\": \"USD\",\n  \"description\": \"synthetic Newman local smoke\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/v1/payments"
+      }
+    },
+    {
+      "name": "Get payment detail",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('payment detail returns 200', () => pm.response.to.have.status(200));",
+        "pm.test('payment detail id matches creation', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('paymentId')));"
+      ] } }],
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}" }
+    },
+    {
+      "name": "List own payments",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('payment list returns 200', () => pm.response.to.have.status(200));",
+        "pm.test('owner list contains created payment', () => pm.expect((pm.response.json().items || []).some((item) => item.id === pm.collectionVariables.get('paymentId'))).to.eql(true));"
+      ] } }],
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/payments?page=0&size=20" }
+    },
+    {
+      "name": "Confirm payment",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('payment confirmation returns 200', () => pm.response.to.have.status(200));",
+        "pm.test('payment is completed', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+      ] } }],
+      "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}/confirm" }
+    },
+    {
+      "name": "Poll payment history",
+      "event": [{ "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["if (pm.collectionVariables.get('historyPoll') === '0') pm.collectionVariables.set('historyPoll', '0');"] } },
+        { "listen": "test", "script": { "type": "text/javascript", "exec": [
+          "pm.test('payment history returns 200', () => pm.response.to.have.status(200));",
+          "const attempt = Number(pm.collectionVariables.get('historyPoll') || '0') + 1;",
+          "pm.collectionVariables.set('historyPoll', String(attempt));",
+          "const complete = (pm.response.json().items || []).some((item) => item.status === 'COMPLETED');",
+          "if (!complete && attempt < 20) pm.execution.setNextRequest('Poll payment history');",
+          "if (complete || attempt >= 20) pm.test('async history contains completed payment', () => pm.expect(complete).to.eql(true));"
+        ] } }],
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/payments/{{paymentId}}/history?page=0&size=20" }
+    },
+    {
+      "name": "Poll completed notification",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('notifications returns 200', () => pm.response.to.have.status(200));",
+        "const attempt = Number(pm.collectionVariables.get('notificationPoll') || '0') + 1;",
+        "pm.collectionVariables.set('notificationPoll', String(attempt));",
+        "const received = (pm.response.json() || []).some((item) => item.paymentId === pm.collectionVariables.get('paymentId') && item.type === 'PAYMENT_COMPLETED');",
+        "if (!received && attempt < 20) pm.execution.setNextRequest('Poll completed notification');",
+        "if (received || attempt >= 20) pm.test('async consumer delivered completed notification', () => pm.expect(received).to.eql(true));"
+      ] } }],
+      "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/notifications" }
+    },
+    {
+      "name": "Erase user and repeat safely",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('owner erasure returns 204', () => pm.response.to.have.status(204));"
+      ] } }],
+      "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/users/{{userId}}" }
+    },
+    {
+      "name": "Repeat erasure idempotently",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('repeat owner erasure returns 204', () => pm.response.to.have.status(204));"
+      ] } }],
+      "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }], "url": "{{baseUrl}}/api/v1/users/{{userId}}" }
+    },
+    {
+      "name": "Erasure revokes refresh token",
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('refresh after erasure returns 401', () => pm.response.to.have.status(401));"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/v1/auth/refresh"
+      }
+    }
+  ]
+}

@@ -73,6 +73,8 @@ services:
       FRAUD_SCREENING_BASE_URL: http://wiremock:8080
       STRIPE_BASE_URL: http://wiremock:8080
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_local_dev}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      EXPOSE_PUBLIC_DOCS_AND_METRICS: ${EXPOSE_PUBLIC_DOCS_AND_METRICS:-false}
       # Identity. Empty JWT keys select an ephemeral local key pair (refused
       # when PAYMENTS_ENV is prod/production). Never commit real keys.
       JWT_ISSUER: ${JWT_ISSUER:-https://api.payments.muse.com}
@@ -98,6 +100,7 @@ services:
       LGPD_PREVIOUS_KEK_ID: ${LGPD_PREVIOUS_KEK_ID:-lgpd-local-v0}
       LGPD_PREVIOUS_KEK_BASE64: ${LGPD_PREVIOUS_KEK_BASE64:-}
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
+      TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
     ports:
       - "127.0.0.1:${PAYMENTS_HOST_PORT:-18080}:18080"
     depends_on:

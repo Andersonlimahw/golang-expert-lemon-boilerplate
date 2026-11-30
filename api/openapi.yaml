@@ -1,0 +1,576 @@
+openapi: 3.0.3
+info:
+  title: Payments Platform API
+  version: v1
+  description: >-
+    Go implementation of the Payments Platform contract. Caller identity and
+    roles come only from the bearer access token and never appear in request
+    schemas. Errors use application/problem+json.
+  license: { name: Not specified }
+servers:
+  - url: http://127.0.0.1:18080
+    description: Local Compose stack
+tags:
+  - { name: auth, description: "Registration and token lifecycle." }
+  - { name: users, description: "User privacy and erasure." }
+  - { name: payments, description: "Payment lifecycle, review and history." }
+  - { name: notifications, description: "User-scoped notifications." }
+  - { name: webhooks, description: "Signed provider callbacks." }
+  - { name: operations, description: "Health, service information and protected metrics." }
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Register a user
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: User registered.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Authenticate and issue tokens
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Token pair issued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token
+      operationId: refresh
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: Rotated token pair.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a refresh-token family
+      operationId: logout
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204': { description: Refresh token family revoked. }
+        '400': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/users/{userId}:
+    delete:
+      tags: [users]
+      summary: Erase a user's personal data
+      operationId: eraseUser
+      description: Crypto-shreds the subject's personal data. Allowed for the subject or ADMIN.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: "Erased, or already erased." }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments:
+    post:
+      tags: [payments]
+      summary: Create an idempotent payment
+      operationId: createPayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 120 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePaymentRequest' }
+      responses:
+        '201':
+          description: Payment created (PENDING or UNDER_REVIEW) or replayed.
+          headers:
+            Location: { schema: { type: string } }
+            Idempotent-Replayed: { schema: { type: string, enum: ['true'] } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      tags: [payments]
+      summary: List the caller's payments
+      operationId: listPayments
+      description: Lists the caller's own payments; ADMIN is owner-scoped too.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - { $ref: '#/components/parameters/Sort' }
+      responses:
+        '200':
+          description: Page of payments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/under-review:
+    get:
+      tags: [payments]
+      summary: List payments under review
+      operationId: listUnderReview
+      description: ADMIN or FRAUD_REVIEWER only.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+        - { $ref: '#/components/parameters/Sort' }
+      responses:
+        '200':
+          description: Page of payments under review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{id}:
+    get:
+      tags: [payments]
+      summary: Get a payment
+      operationId: getPayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PaymentId' }
+      responses:
+        '200':
+          description: Payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{id}/history:
+    get:
+      tags: [payments]
+      summary: Get a payment's event history
+      operationId: getPaymentHistory
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PaymentId' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Size' }
+      responses:
+        '200':
+          description: Asynchronously projected payment history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentHistoryPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{id}/review:
+    post:
+      tags: [payments]
+      summary: Review a payment
+      operationId: reviewPayment
+      description: ADMIN or FRAUD_REVIEWER; the owner receives 403.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PaymentId' }
+        - { name: decision, in: query, required: true, schema: { type: string, enum: [APPROVE, REJECT] } }
+      responses:
+        '200':
+          description: Reviewed payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /api/v1/payments/{id}/confirm:
+    post:
+      tags: [payments]
+      summary: Confirm a payment
+      operationId: confirmPayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PaymentId' }
+      responses:
+        '200':
+          description: Completed payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/payments/{id}/cancel:
+    post:
+      tags: [payments]
+      summary: Cancel a payment
+      operationId: cancelPayment
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PaymentId' }
+        - { name: reason, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: Cancelled payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /api/v1/notifications:
+    get:
+      tags: [notifications]
+      summary: List the caller's notifications
+      operationId: listNotifications
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: The caller's notifications, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Notification' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /api/v1/webhooks/payments/{provider}:
+    post:
+      tags: [webhooks]
+      summary: Process a signed provider event
+      operationId: receiveProviderWebhook
+      security: []
+      description: Raw-body provider callback verified by signature and timestamp.
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [stripe] } }
+        - { name: Stripe-Signature, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Event accepted or deduplicated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/Problem' }
+  /actuator/health:
+    get:
+      tags: [operations]
+      summary: Check application health
+      operationId: health
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Health' }
+        '503': { $ref: '#/components/responses/Health' }
+  /actuator/health/readiness:
+    get:
+      tags: [operations]
+      summary: Check service readiness
+      operationId: readiness
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Health' }
+        '503': { $ref: '#/components/responses/Health' }
+  /actuator/health/liveness:
+    get:
+      tags: [operations]
+      summary: Check process liveness
+      operationId: liveness
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/Health' }
+  /actuator/info:
+    get:
+      tags: [operations]
+      summary: Get service information
+      operationId: info
+      security: []
+      responses:
+        '200':
+          description: Service information.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: { type: string } }
+  /actuator/prometheus:
+    get:
+      tags: [operations]
+      summary: Scrape Prometheus metrics
+      operationId: prometheus
+      description: Requires an ADMIN JWT or the configured metrics scrape bearer token. Never exposed without authentication.
+      security:
+        - bearerAuth: []
+        - metricsBearerAuth: []
+      responses:
+        '200':
+          description: Prometheus text exposition.
+          content:
+            text/plain: { schema: { type: string } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /actuator/metrics:
+    get:
+      tags: [operations]
+      summary: List available metric names
+      operationId: metricNames
+      description: Requires an ADMIN JWT or the configured metrics scrape bearer token. Never exposed without authentication.
+      security:
+        - bearerAuth: []
+        - metricsBearerAuth: []
+      responses:
+        '200':
+          description: Registered metric names.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [names]
+                properties:
+                  names: { type: array, items: { type: string } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /actuator/metrics/{name}:
+    get:
+      tags: [operations]
+      summary: Get one metric family
+      operationId: metric
+      description: Requires an ADMIN JWT or the configured metrics scrape bearer token. Never exposed without authentication.
+      security:
+        - bearerAuth: []
+        - metricsBearerAuth: []
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Aggregated value of one metric family.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Metric' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    metricsBearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque secret configured through METRICS_SCRAPE_TOKEN or METRICS_SCRAPE_TOKEN_FILE.
+  parameters:
+    PaymentId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Page: { name: page, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+    Size: { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    Sort: { name: sort, in: query, required: false, schema: { type: string, example: 'createdAt,desc' } }
+  responses:
+    Problem:
+      description: RFC 7807 problem.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    RateLimited:
+      description: Rate limit exceeded.
+      headers:
+        Retry-After: { schema: { type: integer, minimum: 1 } }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Health:
+      description: Health status.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: { type: string, enum: [UP, DOWN] }
+  schemas:
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, displayName]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+        displayName: { type: string }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string }
+    User:
+      type: object
+      required: [id, email, displayName, roles]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        roles: { type: array, items: { type: string, enum: [USER, ADMIN, FRAUD_REVIEWER] } }
+    Tokens:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresIn]
+      properties:
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, format: int64 }
+    CreatePaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: number, description: 'Exact decimal; serialized without floating-point rounding.' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        description: { type: string, nullable: true }
+    Payment:
+      type: object
+      required: [id, userId, amount, currency, status, createdAt, updatedAt, version]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        amount: { type: number }
+        currency: { type: string }
+        description: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        version: { type: integer, format: int64 }
+    PaymentStatus:
+      type: string
+      enum: [PENDING, UNDER_REVIEW, COMPLETED, CANCELLED]
+    PaymentPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages, sort]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+        sort: { type: string }
+    PaymentHistoryEntry:
+      type: object
+      required: [eventType, occurredAt, status, actor]
+      properties:
+        eventType: { type: string }
+        occurredAt: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        actor: { type: string, nullable: true }
+        reason: { type: string }
+    PaymentHistoryPage:
+      type: object
+      required: [items, page, size, totalElements, totalPages, sort]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PaymentHistoryEntry' } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+        sort: { type: string }
+    Notification:
+      type: object
+      required: [id, userId, paymentId, type, title, message, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        paymentId: { type: string, format: uuid }
+        type: { type: string }
+        title: { type: string }
+        message: { type: string }
+        createdAt: { type: string, format: date-time }
+    WebhookResult:
+      type: object
+      required: [provider, eventId, outcome]
+      properties:
+        provider: { type: string }
+        eventId: { type: string }
+        outcome: { type: string }
+    Metric:
+      type: object
+      required: [name, measurements]
+      properties:
+        name: { type: string }
+        measurements:
+          type: array
+          items:
+            type: object
+            required: [statistic, value]
+            properties:
+              statistic: { type: string }
+              value: { type: number }
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        correlationId: { type: string }
+        invalidParams:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }

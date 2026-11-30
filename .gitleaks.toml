@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated local secrets and downloaded validators are ignored project state"
+# The scan mounts the checkout at /repo, so paths arrive with that prefix.
+paths = [
+  '''(^|/)\.git/''',
+  '''(^|/)\.local/''',
+  '''(^|/)\.tools/''',
+]

@@ -22,7 +22,7 @@ var migrationFiles embed.FS
 
 // Migrate applies every pending embedded migration. It is safe to run on an
 // already-current schema and never includes DATABASE_URL in its errors.
-func Migrate(ctx context.Context, databaseURL string) error {
+func Migrate(ctx context.Context, databaseURL string) (result error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return errors.New("DATABASE_URL is required")
 	}
@@ -30,7 +30,11 @@ func Migrate(ctx context.Context, databaseURL string) error {
 	if err != nil {
 		return errors.New("could not open PostgreSQL migration connection")
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil && result == nil {
+			result = errors.New("could not close PostgreSQL migration connection")
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 

@@ -15,7 +15,7 @@ This matrix was checked on 2026-11-23 against official release pages. Pin patche
 | RabbitMQ production | `4.4.1` | Latest listed supported patch on the official support timeline; community support through 2027-07-31. [RabbitMQ release information](https://www.rabbitmq.com/release-information). |
 | RabbitMQ compatibility | `3.13.7` | Last listed 3.13 patch; required only for local parity testing. The same official timeline lists this series separately from currently community-supported production lines. |
 
-The exact PostgreSQL, Redis, WireMock, Gin, pgx, Redis client, AMQP client, Testcontainers, migration, observability, linter, scanner, and OpenAPI-tool patches must be verified against their primary release/docs sources and recorded here before adding dependencies/images. Do not infer support from a tag existing in a registry.
+Do not infer support from a tag existing in a registry; retain the resolved patch and primary release evidence below.
 
 ## Resolved in the implementation
 
@@ -34,9 +34,18 @@ The exact PostgreSQL, Redis, WireMock, Gin, pgx, Redis client, AMQP client, Test
 | PostgreSQL image | `postgres:16.16-alpine` | Compose and Testcontainers; manifest resolved from Docker Hub on 2026-11-29. |
 | Redis image | `redis:7.4.7-alpine` | Compose and Testcontainers (`internal/shared/testinfra`); manifest resolved from Docker Hub on 2026-11-29. |
 | RabbitMQ image (local) | `rabbitmq:3.13.7-management-alpine` | Compose compatibility line; manifest resolved from Docker Hub on 2026-11-29. |
-| Build/runtime images | `golang:1.27.4-alpine`, `alpine:3.23.0` | `deploy/Dockerfile`; manifests resolved from Docker Hub on 2026-11-29. |
+| Build/runtime images | `golang:1.27.4-alpine`, `alpine:3.24.1` | `deploy/Dockerfile`; manifests resolved from Docker Hub on 2026-11-29. |
+| golangci-lint | `v2.15.0` | Pinned Go install in `scripts/install-local-tools.sh`; [official release](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0). |
+| govulncheck | `v1.10.0` | Pinned Go install; run with the Go 1.27.4 toolchain first on `PATH` (older releases panic on Go 1.27 types); [official release](https://github.com/golang/vuln/releases/tag/v1.10.0). |
+| kubeconform | `v0.8.0` | Pinned Go install; [official release](https://github.com/yannh/kubeconform/releases/tag/v0.8.0). |
+| Kustomize | `v5.8.3` | Pinned Go install; [official release](https://github.com/kubernetes-sigs/kustomize/releases/tag/kustomize%2Fv5.8.3). |
+| k6 | `v2.4.0` | Pinned local runner image; [official release](https://github.com/grafana/k6/releases/tag/v2.4.0). |
+| Gitleaks | `v8.30.1` | Pinned official container in the local gate; [release](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1), [container package](https://github.com/gitleaks/gitleaks/pkgs/container/gitleaks). |
+| Trivy | `v0.76.2` | Pinned scanner container in the local gate; [official release](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2). |
+| Redocly CLI | `v2.84.0` | Pinned `npm exec` OpenAPI validator; [official release](https://github.com/Redocly/redocly-cli/releases/tag/v2.84.0). |
+| Newman | `v6.2.3` | Pinned installed CLI checked by the API E2E smoke; [official release](https://github.com/postmanlabs/newman/releases/tag/v6.2.3). |
 
 
 ## Eval
 
-- Re-run the official release checks when the dependency and image lock files are created; include the resolved versions and digest/lock evidence in that PR.
+- `bash scripts/install-local-tools.sh` asserts the local Go validators' versions. `bash scripts/ci-local.sh` records the release-gate commands and exit codes; run it on the exact final SHA before merge.

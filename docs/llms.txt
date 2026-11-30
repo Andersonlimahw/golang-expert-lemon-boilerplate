@@ -9,13 +9,15 @@ Read the current API contract and parity status before changing behavior. ADRs r
 - [Java-to-Go parity matrix](paridade-java-go.md): source evidence, target implementation, tests, and status for each API area.
 - [Architecture](architecture.md): module boundaries and request/event flows.
 - [Supported toolchain and broker versions](platform-versions.md): current version choices and official release evidence.
+- [Observability](observability.md): protected metrics, traces, dashboard and local smoke.
+- [Deployment templates](deployment.md): local production check and deployment prerequisites.
 - [ADR index](adr/README.md): accepted architecture decisions.
 - [API auth context rule](rules/api-auth-context.md): identity and roles come only from verified access tokens.
 - [Validation rule](rules/refactor-and-validation.md): local-only quality and release gates.
+- [Pinned tooling rule](rules/tooling-validation.md): reproducible local validators and failure evidence.
 
 ## Evaluation
 
 - `bash scripts/validate-docs.sh` — front matter, `## Eval`, and local documentation links.
-- `bash scripts/gate.sh` — shell syntax, gofmt, module verification, build, vet, race tests, and Compose render.
-- `bash scripts/ci-local.sh` — remaining strict gate is planned; do not claim it passed until the script exists and completes successfully.
+- `bash scripts/gate.sh` or `bash scripts/ci-local.sh` — strict local release gate, with race/integration tests, pinned scanners, Compose/Kubernetes validation, HTTP E2E, and four k6 scenarios. A gate passes only after a successful run on the final SHA.
 - Async projections, payment cache, bounded retention, and LGPD erasure are implemented; the parity matrix is the source of truth for remaining operations, E2E, and k6 work.

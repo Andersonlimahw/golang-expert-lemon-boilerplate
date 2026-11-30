@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: payments-platform-go
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    plan: standard
+    healthCheckPath: /actuator/health/readiness
+    envVars:
+      - key: PAYMENTS_ENV
+        value: production
+      - key: API_DOCS_ENABLED
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: FRAUD_SCREENING_BASE_URL
+        sync: false
+      - key: STRIPE_BASE_URL
+        sync: false
+      - key: STRIPE_API_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: JWT_PRIVATE_KEY
+        sync: false
+      - key: JWT_PUBLIC_KEY
+        sync: false
+      - key: LGPD_KEK_BASE64
+        sync: false
+      - key: METRICS_SCRAPE_TOKEN
+        sync: false
+      - key: TRUSTED_PROXY_CIDRS
+        sync: false

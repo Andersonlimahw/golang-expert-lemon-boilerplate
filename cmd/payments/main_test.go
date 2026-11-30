@@ -110,6 +110,31 @@ func TestResolveMode(t *testing.T) {
 	}
 }
 
+func TestListenerAddr(t *testing.T) {
+	tests := []struct {
+		name      string
+		env       map[string]string
+		want      string
+		wantError bool
+	}{
+		{name: "local loopback default", want: "127.0.0.1:18080"},
+		{name: "explicit address wins", env: map[string]string{"PAYMENTS_ADDR": "127.0.0.1:18081", "PORT": "8080"}, want: "127.0.0.1:18081"},
+		{name: "platform port binds all interfaces", env: map[string]string{"PORT": "8080"}, want: ":8080"},
+		{name: "reject invalid port", env: map[string]string{"PORT": "70000"}, wantError: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			addr, err := listenerAddr(func(name string) string { return test.env[name] })
+			if (err != nil) != test.wantError {
+				t.Fatalf("listenerAddr() error = %v, wantError %t", err, test.wantError)
+			}
+			if err == nil && addr != test.want {
+				t.Fatalf("listenerAddr() = %q, want %q", addr, test.want)
+			}
+		})
+	}
+}
+
 func TestStripeWebhookSecretEnvironmentPolicy(t *testing.T) {
 	tests := []struct {
 		name      string

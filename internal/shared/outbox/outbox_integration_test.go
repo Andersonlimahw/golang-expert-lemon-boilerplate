@@ -133,7 +133,11 @@ func TestRelayPublishesConfirmsAndMarksPublishedIntegration(t *testing.T) {
 	enqueue(t, f, first, second, other)
 
 	publisher := messaging.NewPublisher(messaging.Config{URL: f.url}, messaging.PublisherOptions{})
-	defer publisher.Close()
+	t.Cleanup(func() {
+		if err := publisher.Close(); err != nil {
+			t.Errorf("close outbox publisher: %v", err)
+		}
+	})
 	relay, err := outbox.NewRelay(f.pool, publisher, outbox.RelayConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +201,11 @@ func TestUnroutableMessageIsNotMarkedPublishedIntegration(t *testing.T) {
 	enqueue(t, f, unroutable, routable)
 
 	publisher := messaging.NewPublisher(messaging.Config{URL: f.url}, messaging.PublisherOptions{})
-	defer publisher.Close()
+	t.Cleanup(func() {
+		if err := publisher.Close(); err != nil {
+			t.Errorf("close outbox publisher: %v", err)
+		}
+	})
 	relay, err := outbox.NewRelay(f.pool, publisher, outbox.RelayConfig{
 		Backoff: outbox.Backoff{Base: 10 * time.Second, Max: time.Minute},
 	})
@@ -241,7 +249,11 @@ func TestBrokerDownRecordsAttemptsBackoffAndParksIntegration(t *testing.T) {
 	msg.ID = uuid.Must(uuid.NewV7())
 	enqueue(t, f, msg)
 	publisher := messaging.NewPublisher(messaging.Config{URL: downURL}, messaging.PublisherOptions{})
-	defer publisher.Close()
+	t.Cleanup(func() {
+		if err := publisher.Close(); err != nil {
+			t.Errorf("close outbox publisher: %v", err)
+		}
+	})
 	relay, err := outbox.NewRelay(f.pool, publisher, outbox.RelayConfig{
 		MaxAttempts: 3,
 		Backoff:     outbox.Backoff{Base: 10 * time.Second, Max: time.Minute},

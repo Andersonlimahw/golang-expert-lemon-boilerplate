@@ -84,7 +84,9 @@ func TestRedisFailureFallsBackToMemory(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	limiter := New(client, 2, 1)
 	ctx := context.Background()
-	if !limiter.AllowIP(ctx, "203.0.113.9") || !limiter.AllowIP(ctx, "203.0.113.9") {
+	first := limiter.AllowIP(ctx, "203.0.113.9")
+	second := limiter.AllowIP(ctx, "203.0.113.9")
+	if !first || !second {
 		t.Fatal("fallback rejected requests within the quota")
 	}
 	if limiter.AllowIP(ctx, "203.0.113.9") {
