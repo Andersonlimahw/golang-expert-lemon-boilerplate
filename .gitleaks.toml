@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated local secrets and downloaded validators are ignored project state"
+paths = [
+  '''^\.git/''',
+  '''^\.local/''',
+  '''^\.tools/''',
+]

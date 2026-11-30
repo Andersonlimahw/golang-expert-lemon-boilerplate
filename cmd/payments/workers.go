@@ -155,8 +155,11 @@ func declareTopology(conn *amqp.Connection) error {
 	if err != nil {
 		return err
 	}
-	defer channel.Close()
-	return messaging.DeclareTopology(channel)
+	if err := messaging.DeclareTopology(channel); err != nil {
+		_ = channel.Close()
+		return err
+	}
+	return channel.Close()
 }
 
 func isProduction(value string) bool {

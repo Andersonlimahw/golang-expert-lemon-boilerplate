@@ -6,7 +6,7 @@ The read-only behavioral reference is [`Andersonlimahw/java-clean-arch-sample`](
 
 ## Current status
 
-The API now includes identity, payments, signed provider webhooks, asynchronous payment history, and notifications. The current implementation is being completed in feature slices; consult the [parity matrix](docs/paridade-java-go.md) for verified behavior and remaining work. GitHub Actions are disabled; required quality checks run locally.
+The implementation now includes identity, payments, signed provider webhooks, asynchronous projections, cache/retention, LGPD erasure, and operational configuration. Consult the [parity matrix](docs/paridade-java-go.md) for behavior and evidence. GitHub Actions are disabled; required quality checks run locally.
 
 ## Documentation
 
@@ -15,6 +15,8 @@ The API now includes identity, payments, signed provider webhooks, asynchronous 
 - [Architecture](docs/architecture.md)
 - [Architecture decisions](docs/adr/README.md)
 - [Supported toolchain and broker versions](docs/platform-versions.md)
+- [Observability](docs/observability.md)
+- [Deployment templates](docs/deployment.md)
 - [Documentation index for agents](docs/llms.txt)
 
 ## Local development

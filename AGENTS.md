@@ -6,6 +6,7 @@
 - Keep domain packages independent of Gin, SQL, Redis, AMQP, and provider SDKs. Compose adapters explicitly under `cmd/payments`; do not import another module's `internal` packages.
 - Use original Go code. Never use real provider credentials, real payment gateways, customer data, cloud provisioning, deploys, DNS changes, or public image registries.
 - Run the repository's local gate and applicable real local smokes before each PR update. GitHub Actions remain disabled; never add or trigger workflows.
+- Use pinned local validators from `scripts/install-local-tools.sh` and `scripts/ci-local.sh`; do not rely on optional host-global tools. See `docs/rules/tooling-validation.md`.
 - Record exact commands, exit codes, image versions, and validated commit SHA. Do not report a check as passed unless it ran successfully.
 - Use normal commits with the OpenBot co-author trailer. Never force-push, hard-reset, clean, check out files destructively, or stash.
 

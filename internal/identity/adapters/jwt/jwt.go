@@ -80,7 +80,7 @@ func New(cfg Config) (*Issuer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if privateKey.PublicKey.N.Cmp(publicKey.N) != 0 || privateKey.PublicKey.E != publicKey.E {
+	if privateKey.N.Cmp(publicKey.N) != 0 || privateKey.E != publicKey.E {
 		return nil, errors.New("jwt: public key does not match the private key")
 	}
 	keys := map[string]*rsa.PublicKey{cfg.KeyID: publicKey}

@@ -119,8 +119,15 @@ func (s *Server) admin(t testing.TB, path, body string, wantStatus int, out any)
 	if err != nil {
 		t.Fatalf("wiremocktest: POST %s: %v", path, err)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("wiremocktest: close %s response body: %v", path, err)
+		}
+	}()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("wiremocktest: read %s response body: %v", path, err)
+	}
 	if resp.StatusCode != wantStatus {
 		t.Fatalf("wiremocktest: POST %s = %d, want %d: %s", path, resp.StatusCode, wantStatus, raw)
 	}

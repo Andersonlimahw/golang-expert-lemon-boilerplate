@@ -2,3 +2,5 @@
 /payments
 *.test
 coverage.out
+/.local/
+/.tools/

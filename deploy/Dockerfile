@@ -5,6 +5,7 @@ WORKDIR /src
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
+COPY api ./api
 COPY cmd ./cmd
 COPY internal ./internal
 RUN go build -trimpath -ldflags="-s -w" -o /out/payments ./cmd/payments

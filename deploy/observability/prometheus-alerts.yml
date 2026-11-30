@@ -1,0 +1,50 @@
+groups:
+  - name: payments-platform
+    rules:
+      - alert: OutboxPendingHigh
+        expr: max(payments_outbox_pending) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Outbox backlog is above 100 unpublished events
+
+      - alert: OutboxLagHigh
+        expr: max(payments_outbox_lag_seconds) > 60
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Oldest eligible outbox event is older than 60 seconds
+
+      - alert: NotificationDlqNotEmpty
+        expr: max(payments_queue_messages{role="dlq"}) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Notification dead-letter queue has messages
+
+      - alert: ProjectionLagHigh
+        expr: max by (projection) (projection_lag) > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Async projection is more than 100 events behind
+
+      - alert: ApiErrorRateHigh
+        expr: sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count[5m])) > 0.01
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: HTTP 5xx ratio is above one percent
+
+      - alert: PaymentReadLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{method="GET",uri="/api/v1/payments/:id"}[5m]))) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Payment detail p95 exceeds 300 ms

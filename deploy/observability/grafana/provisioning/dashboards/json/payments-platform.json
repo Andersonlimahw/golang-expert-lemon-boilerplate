@@ -1,0 +1,61 @@
+{
+  "id": null,
+  "uid": "payments-platform",
+  "title": "Payments Platform",
+  "tags": ["payments", "operations"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP request rate",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [{"expr": "sum by (status) (rate(http_server_requests_seconds_count[5m]))", "legendFormat": "{{status}}", "refId": "A"}]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP request p95",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, uri) (rate(http_server_requests_seconds_bucket[5m])))", "legendFormat": "{{uri}}", "refId": "A"}]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Outbox pending and parked",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {"expr": "payments_outbox_pending", "legendFormat": "pending", "refId": "A"},
+        {"expr": "payments_outbox_parked", "legendFormat": "parked", "refId": "B"}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Notification queues",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [{"expr": "payments_queue_messages", "legendFormat": "{{role}}", "refId": "A"}]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Projection lag",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "targets": [{"expr": "projection_lag", "legendFormat": "{{projection}}", "refId": "A"}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "PostgreSQL pool",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "targets": [
+        {"expr": "pgxpool_acquired_conns", "legendFormat": "acquired", "refId": "A"},
+        {"expr": "pgxpool_idle_conns", "legendFormat": "idle", "refId": "B"},
+        {"expr": "pgxpool_max_conns", "legendFormat": "max", "refId": "C"}
+      ]
+    }
+  ]
+}

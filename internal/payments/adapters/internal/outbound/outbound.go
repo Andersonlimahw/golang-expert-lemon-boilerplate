@@ -62,10 +62,13 @@ func Do(ctx context.Context, client *http.Client, request *http.Request) (Respon
 	if err != nil {
 		return Response{}, resilience.Transient(err)
 	}
-	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes))
+	closeErr := resp.Body.Close()
 	if err != nil {
 		return Response{}, resilience.Transient(err)
+	}
+	if closeErr != nil {
+		return Response{}, resilience.Transient(closeErr)
 	}
 	return Response{Status: resp.StatusCode, Body: body}, nil
 }

@@ -1,0 +1,9 @@
+extends:
+  - recommended
+rules:
+  # Pure health and info GETs have no client-provided input; requiring a
+  # fictional 4xx response would make the contract inaccurate.
+  operation-4xx-response: off
+  # This repository does not declare an OpenAPI redistribution license.
+  info-license: off
+  info-license-strict: off

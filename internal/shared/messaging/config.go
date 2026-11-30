@@ -4,9 +4,11 @@
 package messaging
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -70,6 +72,16 @@ type Config struct {
 // set here; otherwise the client's defaults plus URI query settings). Errors
 // carry only the redacted address.
 func Dial(cfg Config) (*amqp.Connection, error) {
+	return DialContext(context.Background(), cfg)
+}
+
+// DialContext opens an AMQP connection whose TCP connection, TLS handshake,
+// protocol handshake, and later channel operations are interrupted when ctx
+// is canceled. The context should live for the full connection lifetime.
+func DialContext(ctx context.Context, cfg Config) (*amqp.Connection, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	uri, err := amqp.ParseURI(cfg.URL)
 	if err != nil {
 		return nil, ErrInvalidURL
@@ -86,6 +98,14 @@ func Dial(cfg Config) (*amqp.Connection, error) {
 		Heartbeat:  heartbeat,
 		Locale:     "en_US",
 		Properties: amqp.Table{"connection_name": name},
+		Dial: func(network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			context.AfterFunc(ctx, func() { _ = conn.Close() })
+			return conn, nil
+		},
 	}
 	if uri.Scheme == "amqps" && cfg.TLS != nil {
 		tlsConfig := cfg.TLS.Clone()
@@ -99,8 +119,12 @@ func Dial(cfg Config) (*amqp.Connection, error) {
 	}
 	conn, err := amqp.DialConfig(cfg.URL, amqpConfig)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("messaging: connect to %s: %s", Redact(cfg.URL), scrub(err.Error(), cfg.URL, uri.Password))
 	}
+	context.AfterFunc(ctx, func() { _ = conn.Close() })
 	return conn, nil
 }
 

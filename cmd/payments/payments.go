@@ -27,6 +27,7 @@ import (
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -37,6 +38,7 @@ type paymentsModule struct {
 	historyHandlers *paymentsweb.HistoryHandlers
 	webhookHandlers *paymentsweb.WebhookHandlers
 	store           *eventstore.Store
+	cacheCollector  prometheus.Collector
 }
 
 // newPaymentsModule wires the payment domain/application use cases to the
@@ -66,12 +68,13 @@ func newPaymentsModule(
 		return nil, err
 	}
 	var paymentCache application.PaymentCache
+	var cacheCollector prometheus.Collector
 	if redisClient != nil {
 		cacheAdapter, err := paymentcache.NewRedisPaymentCache(redisClient, cacheTTL, slog.Default())
 		if err != nil {
 			return nil, err
 		}
-		paymentCache = cacheAdapter
+		paymentCache, cacheCollector = cacheAdapter, cacheAdapter.Collector()
 	}
 
 	profile, err := resilience.ConfigFromEnv(getenv)
@@ -140,7 +143,7 @@ func newPaymentsModule(
 	})
 	return &paymentsModule{
 		handlers: handlers, historyHandlers: historyHandlers,
-		webhookHandlers: paymentsweb.NewWebhookHandlers(processWebhook), store: store,
+		webhookHandlers: paymentsweb.NewWebhookHandlers(processWebhook), store: store, cacheCollector: cacheCollector,
 	}, nil
 }
 

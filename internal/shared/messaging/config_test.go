@@ -1,11 +1,14 @@
 package messaging
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -83,6 +86,44 @@ func TestDialErrorsNeverContainCredentials(t *testing.T) {
 	}
 	if _, err := Dial(Config{URL: "nope://user:pw@host"}); !errors.Is(err, ErrInvalidURL) {
 		t.Fatalf("invalid URL error = %v", err)
+	}
+}
+
+func TestQueueDepthsHonorsContextDuringAMQPHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close AMQP test listener: %v", err)
+		}
+	})
+	accepted := make(chan struct{})
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		close(accepted)
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err = QueueDepths(ctx, Config{URL: "amqp://guest:guest@" + listener.Addr().String() + "/"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("QueueDepths error = %v, want context deadline exceeded", err)
+	}
+	select {
+	case <-accepted:
+	case <-time.After(time.Second):
+		t.Fatal("AMQP peer did not accept the connection")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("QueueDepths exceeded timeout by too much: %s", elapsed)
 	}
 }
 

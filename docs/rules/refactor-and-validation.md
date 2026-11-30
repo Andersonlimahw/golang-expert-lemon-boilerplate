@@ -16,4 +16,4 @@ related: [../spec/payments-platform-go.md, ../paridade-java-go.md]
 
 ## Eval
 
-- `bash scripts/validate-docs.sh` enforces documentation structure. `scripts/ci-local.sh` and executable architecture/schema checks will enforce the remaining rules once the foundation slice is implemented.
+- `bash scripts/validate-docs.sh` enforces documentation structure. `bash scripts/ci-local.sh` runs the release gate and records command exit codes and k6 evidence under ignored `.local/ci/`.

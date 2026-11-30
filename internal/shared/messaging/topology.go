@@ -1,6 +1,7 @@
 package messaging
 
 import (
+	"context"
 	"fmt"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -55,4 +56,35 @@ func DeclareTopology(ch *amqp.Channel) error {
 		return fmt.Errorf("messaging: bind %s: %w", QueueNotificationsDLQ, err)
 	}
 	return nil
+}
+
+// QueueDepths reports ready-message counts for the notification queue and its
+// dead-letter queue through passive declarations on a short-lived connection.
+// It never declares or mutates topology.
+func QueueDepths(ctx context.Context, cfg Config) (map[string]int, error) {
+	conn, err := DialContext(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+	depths := make(map[string]int, 2)
+	for _, queue := range []string{QueueNotifications, QueueNotificationsDLQ} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ch, err := conn.Channel()
+		if err != nil {
+			return nil, fmt.Errorf("messaging: open channel: %w", err)
+		}
+		info, err := ch.QueueDeclarePassive(queue, true, false, false, false, nil)
+		_ = ch.Close()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("messaging: inspect queue %s: %w", queue, err)
+		}
+		depths[queue] = info.Messages
+	}
+	return depths, nil
 }

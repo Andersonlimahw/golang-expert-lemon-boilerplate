@@ -10,6 +10,7 @@ import (
 
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/application"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/domain"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -42,6 +43,7 @@ type RedisPaymentCache struct {
 	ttl       time.Duration
 	tombstone time.Duration
 	logger    *slog.Logger
+	requests  *prometheus.CounterVec
 }
 
 var _ application.PaymentCache = (*RedisPaymentCache)(nil)
@@ -57,8 +59,16 @@ func NewRedisPaymentCache(client redis.UniversalClient, ttl time.Duration, logge
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &RedisPaymentCache{client: client, ttl: ttl, tombstone: min(DefaultTombstoneTTL, ttl), logger: logger}, nil
+	requests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "payments_cache_requests_total",
+		Help: "Payment detail cache lookups by result (hit, miss, error).",
+	}, []string{"result"})
+	return &RedisPaymentCache{client: client, ttl: ttl, tombstone: min(DefaultTombstoneTTL, ttl), logger: logger, requests: requests}, nil
 }
+
+// Collector exposes the lookup counters for registration by the composition
+// root.
+func (c *RedisPaymentCache) Collector() prometheus.Collector { return c.requests }
 
 // Get looks up one payment. A tombstone is a miss. A malformed value is
 // evicted best-effort and returned as an error so the application can use
@@ -67,16 +77,20 @@ func (c *RedisPaymentCache) Get(ctx context.Context, id domain.PaymentID) (appli
 	key := PaymentKey(id)
 	data, err := c.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
+		c.requests.WithLabelValues("miss").Inc()
 		return application.PaymentView{}, false, nil
 	}
 	if err != nil {
+		c.requests.WithLabelValues("error").Inc()
 		return application.PaymentView{}, false, fmt.Errorf("payments/cache: read Redis value: %w", err)
 	}
 	if len(data) == 0 {
+		c.requests.WithLabelValues("miss").Inc()
 		return application.PaymentView{}, false, nil
 	}
 	var view application.PaymentView
 	if err := json.Unmarshal(data, &view); err != nil || view.ID != id || view.UserID == "" {
+		c.requests.WithLabelValues("error").Inc()
 		if err == nil {
 			err = errors.New("cached payment identity is invalid")
 		}
@@ -85,6 +99,7 @@ func (c *RedisPaymentCache) Get(ctx context.Context, id domain.PaymentID) (appli
 		}
 		return application.PaymentView{}, false, fmt.Errorf("payments/cache: decode Redis value: %w", err)
 	}
+	c.requests.WithLabelValues("hit").Inc()
 	return view, true, nil
 }
 

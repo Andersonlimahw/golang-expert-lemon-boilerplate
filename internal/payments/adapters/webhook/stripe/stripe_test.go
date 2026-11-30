@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func clock() time.Time { return time.Unix(now, 0) }
 
 func hexHMAC(key string, timestamp int64, body string) string {
 	mac := hmac.New(sha256.New, []byte(key))
-	fmt.Fprintf(mac, "%d.%s", timestamp, body)
+	_, _ = mac.Write([]byte(strconv.FormatInt(timestamp, 10) + "." + body))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

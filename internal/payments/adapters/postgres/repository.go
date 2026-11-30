@@ -71,7 +71,7 @@ func (r *Repository) Load(ctx context.Context, id domain.PaymentID) (*domain.Pay
 	if err != nil {
 		return nil, domain.NewError(domain.ErrNotFound, "Payment not found: "+string(id))
 	}
-	var db postgres.DBTX = r.read
+	db := r.read
 	if tx, ok := postgres.TxFrom(ctx); ok {
 		db = tx
 	}

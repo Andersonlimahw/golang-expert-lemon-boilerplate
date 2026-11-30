@@ -1,0 +1,30 @@
+# Local-only exercise of the production configuration and supported RabbitMQ
+# line. Provider endpoints remain inside this Compose project; the smoke only
+# checks startup, readiness, protected operations and broker topology.
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.1-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: payments
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set a synthetic local RABBITMQ_PASSWORD}
+
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a synthetic local POSTGRES_PASSWORD}
+
+  api:
+    environment:
+      PAYMENTS_ENV: production
+      DATABASE_URL: postgres://payments:${POSTGRES_PASSWORD:?set a synthetic local POSTGRES_PASSWORD}@postgres:5432/payments?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      RABBITMQ_URL: amqp://payments:${RABBITMQ_PASSWORD:?set a synthetic local RABBITMQ_PASSWORD}@rabbitmq:5672/%2F
+      FRAUD_SCREENING_BASE_URL: ${FRAUD_SCREENING_BASE_URL:-https://wiremock:8443}
+      STRIPE_BASE_URL: ${STRIPE_BASE_URL:-https://wiremock:8443}
+      STRIPE_API_KEY: ${STRIPE_API_KEY:?set a synthetic local STRIPE_API_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?set a synthetic local STRIPE_WEBHOOK_SECRET}
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?generate a local-only RSA key pair}
+      JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?generate a local-only RSA key pair}
+      LGPD_KEK_ID: ${LGPD_KEK_ID:-lgpd-prod-smoke-v1}
+      LGPD_KEK_BASE64: ${LGPD_KEK_BASE64:?set a synthetic local LGPD_KEK_BASE64}
+      API_DOCS_ENABLED: "false"
+      EXPOSE_PUBLIC_DOCS_AND_METRICS: "false"

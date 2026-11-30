@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +19,8 @@ import (
 	notificationpostgres "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/notifications/adapters/postgres"
 	paypg "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/payments/adapters/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/maintenance"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/messaging"
+	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/observability"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/postgres"
 	"github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/projection"
 	sharedweb "github.com/Andersonlimahw/golang-expert-lemon-boilerplate/internal/shared/web"
@@ -79,6 +83,17 @@ func readinessHandler(database databasePinger) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "UP"})
 	}
+}
+
+// brokerQueueDepths returns nil when no broker is configured so the metrics
+// endpoint simply omits queue series.
+func brokerQueueDepths(getenv func(string) string) observability.QueueDepthFunc {
+	url, err := messaging.ResolveURL(getenv)
+	if err != nil {
+		return nil
+	}
+	cfg := messaging.Config{URL: url, ConnectionName: "payments-metrics"}
+	return func(ctx context.Context) (map[string]int, error) { return messaging.QueueDepths(ctx, cfg) }
 }
 
 func resolveMode(args []string, getenv func(string) string) (runMode, string, error) {
@@ -177,12 +192,28 @@ func rebuildProjection(name string) error {
 func serve(databaseURL string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	slog.SetDefault(observability.NewLogger(slog.LevelInfo))
 	// Configuration is validated before any connection so a bad deployment
 	// fails fast and closed.
 	identityConfig, err := config.Load()
 	if err != nil {
 		return err
 	}
+	tracingConfig, err := observability.TracingConfigFromEnv(os.Getenv, identityConfig.IsProduction())
+	if err != nil {
+		return err
+	}
+	shutdownTracing, err := observability.SetupTracing(ctx, tracingConfig)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(flushCtx); err != nil {
+			slog.Warn("trace exporter shutdown incomplete", "error", err)
+		}
+	}()
 	database, err := postgres.OpenPool(ctx, databaseURL)
 	if err != nil {
 		return err
@@ -224,16 +255,30 @@ func serve(databaseURL string) error {
 		}
 	}()
 
-	addr := os.Getenv("PAYMENTS_ADDR")
-	if addr == "" {
-		// docs/spec/payments-platform-go.md: the API listens on 18080 locally
-		// so it can run alongside the Java reference stack.
-		addr = "127.0.0.1:18080"
+	registry := observability.NewRegistry()
+	registry.MustRegister(observability.NewOperationalCollector(database, brokerQueueDepths(os.Getenv), map[string]string{
+		messaging.QueueNotifications: "main", messaging.QueueNotificationsDLQ: "dlq",
+	}, slog.Default()))
+	if payments.cacheCollector != nil {
+		registry.MustRegister(payments.cacheCollector)
+	}
+	metricsToken, err := metricsScrapeTokenFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	surface, err := newOperationalSurface(os.Getenv, registry, identity.Verifier, metricsToken)
+	if err != nil {
+		return err
+	}
+
+	addr, err := listenerAddr(os.Getenv)
+	if err != nil {
+		return err
 	}
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newRouter(database, identity.Mount, payments.Mount, notifications.Mount),
+		Handler:           newRouter(database, surface.Instrument, surface.Mount, identity.Mount, payments.Mount, notifications.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -259,4 +304,19 @@ func serve(databaseURL string) error {
 		}
 	}
 	return nil
+}
+
+func listenerAddr(getenv func(string) string) (string, error) {
+	if addr := strings.TrimSpace(getenv("PAYMENTS_ADDR")); addr != "" {
+		return addr, nil
+	}
+	if rawPort := strings.TrimSpace(getenv("PORT")); rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port < 1 || port > 65535 {
+			return "", errors.New("PORT must be an integer between 1 and 65535")
+		}
+		return net.JoinHostPort("", strconv.Itoa(port)), nil
+	}
+	// Local runs bind loopback so the Go app can coexist with the Java sample.
+	return "127.0.0.1:18080", nil
 }
