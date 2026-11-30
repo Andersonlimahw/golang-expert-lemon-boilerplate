@@ -35,10 +35,19 @@ report_metrics() {
   SCENARIO="$scenario" EXIT_CODE="$rc" SUMMARY="$summary" STATS="$stats" rtk proxy python3 -c '
 import json, os, pathlib, re
 path=pathlib.Path(os.environ["SUMMARY"])
-data=json.loads(path.read_text()) if path.exists() else {}
+if not path.exists():
+    print("FAIL k6 summary was not exported for", os.environ["SCENARIO"])
+    raise SystemExit(1)
+data=json.loads(path.read_text())
 metrics=data.get("metrics", {})
 def value(metric, key, fallback="n/a"):
-    return metrics.get(metric, {}).get("values", {}).get(key, fallback)
+    # k6 2.x --summary-export writes stats directly under the metric; older
+    # summaries nested them under "values". Rate metrics use "value".
+    entry=metrics.get(metric, {})
+    stats=entry.get("values", entry)
+    if key in stats: return stats[key]
+    if key=="rate" and "value" in stats and "count" not in stats: return stats["value"]
+    return fallback
 scenario=os.environ["SCENARIO"]
 rc=os.environ["EXIT_CODE"]
 p95=value("http_req_duration", "p(95)")
@@ -133,7 +142,7 @@ print(f"ready={main[0]} unacked={main[1]} dlq_ready={dlq[0]} dlq_unacked={dlq[1]
 
   rtk proxy kill "$monitor_pid" >/dev/null 2>&1 || true
   monitor_pid=""
-  report_metrics "$work/summary.json" "$stats" "$scenario" "$scenario_rc"
+  report_metrics "$work/summary.json" "$stats" "$scenario" "$scenario_rc" || scenario_rc=1
   if [ "$scenario_rc" -ne 0 ]; then overall=1; fi
   cleanup_current
 done
